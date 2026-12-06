@@ -20,6 +20,9 @@ public final class MainActivity extends Activity {
     private Button scan, query, record, stop, openMap;
     private static final int CREATE_LOG = 71;
     private volatile boolean stopping;
+    private Button compareMap;
+    private byte[] referenceMap;
+    private PcvReadEngine.Channel[] liveChannels=PcvReadEngine.defaultChannels();
     private android.net.Uri logDestination;
     private CheckBox controlMode;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -47,9 +50,10 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(24),dp(40),dp(24),dp(24)); root.setBackgroundColor(Color.rgb(17,24,32)); scroll.addView(root); setContentView(scroll);
         text(root,"PCV MOBILE",28,0xff62d7b3); text(root,"Yamaha FZ8  ·  USB diagnostics",16,0xffb3beca);
-        text(root,"0.7  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ",13,0xfff0bc78);
+        text(root,"0.8  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ",13,0xfff0bc78);
         status=text(root,"Σύνδεσε το PCV μέσω USB OTG με τον κινητήρα σβηστό.",19,0xfff3f6f9);
         scan=button(root,"Αναζήτηση USB",v->scanDevices());
+        button(root,"Επιλογή ζωντανών καναλιών",v->chooseChannels());
         query=button(root,"Ανάγνωση PCV / Live 5 sec",v->requestQuery()); query.setEnabled(false);
         record=button(root,"Συνεχής καταγραφή σε CSV",v->{
             if (selected == null || busy) return;
@@ -63,6 +67,9 @@ public final class MainActivity extends Activity {
         stop.setEnabled(false);
         openMap=button(root,"Άνοιγμα χάρτη PVM",v->startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),72));
+        compareMap=button(root,"Σύγκριση με δεύτερο PVM",v->startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),73));
+        compareMap.setEnabled(false);
         controlMode=new CheckBox(this);
         controlMode.setText("Εναλλακτική αποστολή HID SET_REPORT");
         controlMode.setTextColor(0xffb3beca); root.addView(controlMode); controlMode.setVisibility(View.GONE);
@@ -71,6 +78,25 @@ public final class MainActivity extends Activity {
         IntentFilter filter=new IntentFilter(PERMISSION); filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED); else registerReceiver(receiver,filter);
         registered=true;
+    }
+    private void chooseChannels(){
+        if(busy)return;
+        final PcvReadEngine.Channel[] options=PcvReadEngine.defaultChannels();
+        boolean[] enabled=new boolean[options.length];
+        String[] names=new String[options.length];
+        for(int i=0;i<options.length;i++){
+            names[i]=options[i].label;
+            enabled[i]=java.util.Arrays.asList(liveChannels).contains(options[i]);
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Ζωντανά κανάλια")
+                .setMultiChoiceItems(names,enabled,(dialog,i,value)->enabled[i]=value)
+                .setNegativeButton("Άκυρο",null)
+                .setPositiveButton("Εφαρμογή",(dialog,which)->{
+                    java.util.List<PcvReadEngine.Channel> picked=new java.util.ArrayList<>();
+                    for(int i=0;i<options.length;i++)if(enabled[i])picked.add(options[i]);
+                    if(picked.isEmpty())Toast.makeText(this,"Χρειάζεται τουλάχιστον ένα κανάλι.",Toast.LENGTH_SHORT).show();
+                    else liveChannels=picked.toArray(new PcvReadEngine.Channel[0]);
+                }).show();
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView text(LinearLayout root,String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(9),0,dp(13));root.addView(t);return t;}
@@ -89,7 +115,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
-        if(requestCode==72 && resultCode==RESULT_OK && data!=null && data.getData()!=null){
+        if((requestCode==72 || (requestCode==73 && referenceMap!=null)) && resultCode==RESULT_OK && data!=null && data.getData()!=null){
             final android.net.Uri uri=data.getData();
             setBusy(true);
             worker.submit(()->{
@@ -103,7 +129,12 @@ public final class MainActivity extends Activity {
                         if(bytes.size()+n>4*1024*1024)throw new java.io.IOException("Όριο PVM 4 MiB.");
                         bytes.write(buffer,0,n);
                     }
-                    description=PvmDirectory.describe(bytes.toByteArray());
+                    byte[] contents=bytes.toByteArray();
+                    if(requestCode==73)description=PvmDirectory.compare(referenceMap,contents);
+                    else{
+                        description=PvmDirectory.describe(contents);
+                        referenceMap=contents;
+                    }
                 }catch(Exception e){description="Αποτυχία ανάγνωσης PVM: "+e.getMessage();}
                 final String message=description;
                 runOnUiThread(()->{if(!isDestroyed()){status.setText("Τοπικός χάρτης PVM");details.setText(message);setBusy(false);}});
@@ -115,7 +146,7 @@ public final class MainActivity extends Activity {
             requestQuery();
         }
     }
-    private void setBusy(boolean value){busy=value;openMap.setEnabled(!value);if(!value)logDestination=null;record.setEnabled(!value&&selected!=null);stop.setEnabled(value&&logDestination!=null&&!stopping&&selected!=null);controlMode.setEnabled(!value);scan.setEnabled(!value);query.setEnabled(!value&&selected!=null);}
+    private void setBusy(boolean value){busy=value;openMap.setEnabled(!value);compareMap.setEnabled(!value&&referenceMap!=null);if(!value)logDestination=null;record.setEnabled(!value&&selected!=null);stop.setEnabled(value&&logDestination!=null&&!stopping&&selected!=null);controlMode.setEnabled(!value);scan.setEnabled(!value);query.setEnabled(!value&&selected!=null);}
     private void requestQuery(){
         if(busy||selected==null)return; stopping=false; setBusy(true);
         if(usb.hasPermission(selected)){startQuery(selected);return;}
@@ -163,7 +194,7 @@ public final class MainActivity extends Activity {
                 final String initial=latest;
                 runOnUiThread(()->{if(!isDestroyed()&&selected!=null&&!stopping){status.setText("PCV — βασικά κανάλια");details.setText(initial);}});
                 trace.append("\nFull channel request:\n");
-                PcvReadEngine.Channel[] full=PcvReadEngine.defaultChannels();
+                PcvReadEngine.Channel[] full=liveChannels;
                 long until=SystemClock.elapsedRealtime()+5000;
                 try(java.io.BufferedWriter log = destination==null ? null : openLog(destination,full)){
                 boolean first=true;

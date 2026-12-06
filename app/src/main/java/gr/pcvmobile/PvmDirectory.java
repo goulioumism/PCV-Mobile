@@ -43,6 +43,57 @@ public final class PvmDirectory {
         return new PvmDirectory(bytes).describe();
     }
 
+    /** Compare raw cell bytes only for matching directory identities, axes and tight one-byte grids. */
+    public static String compare(byte[] first, byte[] second) {
+        PvmDirectory a=new PvmDirectory(first), b=new PvmDirectory(second);
+        java.util.Map<Integer,Integer> left=a.index(), right=b.index();
+        StringBuilder out=new StringBuilder("Σύγκριση PVM · αρχικός → δεύτερος");
+        java.util.Set<Integer> ids=new java.util.LinkedHashSet<>(left.keySet());
+        ids.addAll(right.keySet());
+        for(int id:ids){
+            out.append(String.format(Locale.ROOT,"\n%08X · ",id));
+            Integer x=left.get(id), y=right.get(id);
+            if(x==null || y==null){out.append(x==null?"μόνο στον δεύτερο":"μόνο στον αρχικό");continue;}
+            int n=a.cellCount(x), m=b.cellCount(y);
+            if(n<=0 || n!=m || !a.axis(a.fileOffset(x+4)).equals(b.axis(b.fileOffset(y+4)))
+                    || !a.axis(a.fileOffset(x+8)).equals(b.axis(b.fileOffset(y+8)))){
+                out.append("διαφορετικοί άξονες ή μη υποστηριζόμενη διάταξη");continue;
+            }
+            int changed=0, ax=a.fileOffset(x+12), by=b.fileOffset(y+12);
+            for(int i=0;i<n;i++)if(a.data.get(ax+i)!=b.data.get(by+i))changed++;
+            out.append(changed).append(" / ").append(n).append(" κελιά διαφέρουν");
+        }
+        return out.toString();
+    }
+
+    private java.util.Map<Integer,Integer> index(){
+        describe(); // Validate the directory and referenced axes before indexing.
+        int directory=data.getInt(8), count=data.getInt(directory), entries=data.getInt(directory+4);
+        java.util.Map<Integer,Integer> result=new java.util.LinkedHashMap<>();
+        for(int i=0;i<count;i++){
+            int entry=entries+i*16;
+            if(result.put(data.getInt(entry),entry)!=null)
+                throw new IllegalArgumentException("Αμφίσημη ταυτότητα πίνακα PVM.");
+        }
+        return result;
+    }
+
+    private int cellCount(int entry){
+        int x=fileOffset(entry+4), y=fileOffset(entry+8), at=fileOffset(entry+12);
+        if((data.get(x+1)&255)!=0xc5 || (data.get(y+1)&255)!=0x1c)return 0;
+        int n=(data.get(x)&255)*(data.get(y)&255);
+        int directory=data.getInt(8), entries=data.getInt(directory+4), end=data.getInt(16);
+        if(end>data.limit())return 0;
+        for(int i=0;i<data.getInt(directory);i++){
+            int row=entries+i*16;
+            for(int field=4;field<=12;field+=4){
+                int offset=fileOffset(row+field);
+                if(offset>at && offset<end)end=offset;
+            }
+        }
+        return end-at==n?n:0;
+    }
+
     private String describe() {
         requireRange(0, 20);
         if (data.getInt(0) != 2) throw new IllegalArgumentException("Μη υποστηριζόμενη έκδοση PVM.");
