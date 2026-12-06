@@ -7,6 +7,15 @@ public class EngineTest {
         return ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN).putInt(route).putShort((short)command).putShort((short)len).put(payload).array();
     }
     public static void main(String[] args) {
+        var legacy = PcvReadEngine.Framing.LEGACY_PCV;
+        var basic = new PcvReadEngine.Channel[]{PcvReadEngine.Channel.RPM, PcvReadEngine.Channel.TPS};
+        byte[] legacyRequest = PcvReadEngine.channelRequest(1, basic, legacy);
+        check(Arrays.equals(Arrays.copyOfRange(legacyRequest, 4, 10),
+                new byte[]{5, 0, 6, 0, 0x1c, (byte)0xc5}), "legacy request length");
+        byte[] basicSample = {0, 0, 0, 0};
+        var legacyReader = new PcvReadEngine.ReplyReader(1, 5, legacy);
+        check(legacyReader.accept(report(9, 0x2102, 8, basicSample)) == null, "unrelated legacy traffic");
+        check(Arrays.equals(legacyReader.accept(report(1, 5, 8, basicSample)), basicSample), "legacy reply");
         var order=PcvReadEngine.defaultChannels();
         byte[] request=PcvReadEngine.channelRequest(0x12345678,order);
         byte[] expected={0x78,0x56,0x34,0x12,5,0,13,0,0x1c,(byte)0xc5,(byte)0xe0,0x7c,0x7e,(byte)0x8e,(byte)0xc6};

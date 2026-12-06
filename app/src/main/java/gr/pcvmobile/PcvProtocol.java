@@ -23,16 +23,20 @@ public final class PcvProtocol {
         int a = Byte.toUnsignedInt(b.get()), c = Byte.toUnsignedInt(b.get());
         int d = Byte.toUnsignedInt(b.get()), e = Byte.toUnsignedInt(b.get());
         if (length == 12) {
-            // Observed physical PCV: six-byte payload. Do not interpret USB padding
+            // Length 12 occurs on the physical PCV. Do not interpret trailing bytes
             // as a 32-bit compatibility value. Version layout is provisional.
             String candidate = e == 0 ? d+"."+c+"."+a : e+"."+d+"."+c+"."+a;
-            return new Firmware(candidate+" (unverified)", -1);
+            if (a == 5 && c == 8 && d == 1 && e == 0) {
+                return new Firmware(candidate, -1, true);
+            }
+            return new Firmware(candidate+" (unverified)", -1, false);
         }
-        return new Firmware(e + "." + d + "." + c + "." + a, Integer.toUnsignedLong(b.getInt()));
+        return new Firmware(e + "." + d + "." + c + "." + a, Integer.toUnsignedLong(b.getInt()), false);
     }
     public static final class Firmware {
         public final String version; public final long compatibility;
-        Firmware(String version, long compatibility) { this.version = version; this.compatibility = compatibility; }
+        public final boolean legacy185;
+        Firmware(String version, long compatibility, boolean legacy185) { this.legacy185 = legacy185; this.version = version; this.compatibility = compatibility; }
     }
     /** Conservative check: complete short HID items and no numbered reports.
      * Refuse unknown framing instead of sending a guessed packet. */

@@ -17,6 +17,12 @@ public final class PcvReadEngine {
     private static final int REPORT_SIZE=64, MAX_PAYLOAD=4090;
     private PcvReadEngine() {}
 
+    public enum Framing {
+        POWER_CORE(6), LEGACY_PCV(4);
+        public final int headerLength;
+        Framing(int headerLength) { this.headerLength = headerLength; }
+    }
+
     public enum Channel {
         RPM(0x1C,2,false,0,"RPM"),
         TPS(0xC5,2,false,1,"TPS %"),
@@ -40,10 +46,13 @@ public final class PcvReadEngine {
         return new Channel[]{Channel.RPM,Channel.TPS,Channel.AFR,Channel.TARGET,Channel.TRIM,Channel.FLAGS,Channel.TPS_RATE};
     }
     public static byte[] channelRequest(int route,Channel[] channels) {
+        return channelRequest(route, channels, Framing.POWER_CORE);
+    }
+    public static byte[] channelRequest(int route, Channel[] channels, Framing framing) {
         if(route<=0||channels==null||channels.length<1||channels.length>32)
             throw new IllegalArgumentException("Invalid route/channel count");
         ByteBuffer b=ByteBuffer.allocate(REPORT_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        b.putInt(route).putShort((short)GET_CHANNEL_STATUS).putShort((short)(6+channels.length));
+        b.putInt(route).putShort((short)GET_CHANNEL_STATUS).putShort((short)(framing.headerLength+channels.length));
         boolean[] seen=new boolean[256];
         for(Channel c:channels) {
             if(c==null||seen[c.id])throw new IllegalArgumentException("Duplicate or unknown channel");
@@ -57,10 +66,15 @@ public final class PcvReadEngine {
      * Matching route/command does not validate the meaning of values on older firmware. */
     public static final class ReplyReader {
         private final int route,command;
+        private final Framing framing;
         private byte[] payload;
         private int used;
         private boolean done;
         public ReplyReader(int route,int command) {
+            this(route, command, Framing.POWER_CORE);
+        }
+        public ReplyReader(int route, int command, Framing framing) {
+            this.framing = framing;
             if(route<=0||(command!=GET_CHANNEL_STATUS&&command!=GET_FIRMWARE_INFO))
                 throw new IllegalArgumentException("Read-only command");
             this.route=route;this.command=command;
@@ -72,8 +86,8 @@ public final class PcvReadEngine {
             if(payload==null) {
                 if(Short.toUnsignedInt(b.getShort())!=command)return null;
                 int length=Short.toUnsignedInt(b.getShort());
-                if(length<6||length>MAX_PAYLOAD+6)return null;
-                payload=new byte[length-6];used=0;
+                if(length<framing.headerLength||length>MAX_PAYLOAD+6)return null;
+                payload=new byte[length-framing.headerLength];used=0;
             }
             int n=Math.min(b.remaining(),payload.length-used);
             b.get(payload,used,n);used+=n;

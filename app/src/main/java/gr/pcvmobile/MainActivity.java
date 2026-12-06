@@ -44,7 +44,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(24),dp(40),dp(24),dp(24)); root.setBackgroundColor(Color.rgb(17,24,32)); scroll.addView(root); setContentView(scroll);
         text(root,"PCV MOBILE",28,0xff62d7b3); text(root,"Yamaha FZ8  ·  USB diagnostics",16,0xffb3beca);
-        text(root,"0.5  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ",13,0xfff0bc78);
+        text(root,"0.6  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ",13,0xfff0bc78);
         status=text(root,"Σύνδεσε το PCV μέσω USB OTG με τον κινητήρα σβηστό.",19,0xfff3f6f9);
         scan=button(root,"Αναζήτηση USB",v->scanDevices());
         query=button(root,"Ανάγνωση PCV / Live 5 sec",v->requestQuery()); query.setEnabled(false);
@@ -83,7 +83,7 @@ public final class MainActivity extends Activity {
     private void startQuery(UsbDevice d){
         setBusy(true); status.setText("Έλεγχος πρωτοκόλλου USB…");
         final boolean useControl=controlMode.isChecked(); final StringBuilder trace=new StringBuilder();
-        worker.submit(()->{try{PcvProtocol.Firmware fw=readFirmware(d,useControl,trace);runOnUiThread(()->{if(isDestroyed())return;status.setText("Επικοινωνία PCV OK. Firmware: "+fw.version);details.setText("Απάντηση PCV επιβεβαιώθηκε από route και command.\nCompatibility: "+(fw.compatibility<0?"Άγνωστο (απάντηση 6 bytes)":Long.toString(fw.compatibility))+"\nΔεν έγινε εγγραφή.\n"+trace);setBusy(false);});}
+        worker.submit(()->{try{PcvProtocol.Firmware fw=readFirmware(d,useControl,trace);runOnUiThread(()->{if(isDestroyed())return;status.setText("Επικοινωνία PCV OK. Firmware: "+fw.version);details.setText("Απάντηση PCV επιβεβαιώθηκε από route και command.\nCompatibility: "+(fw.compatibility<0?"Άγνωστο":Long.toString(fw.compatibility))+"\nΔεν έγινε εγγραφή.\n"+trace);setBusy(false);});}
         catch(Exception ex){runOnUiThread(()->{if(isDestroyed())return;status.setText("Δεν επιβεβαιώθηκε επικοινωνία.");details.setText(trace.toString()+"\nERROR: "+(ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage()));setBusy(false);});}});
     }
     private PcvProtocol.Firmware readFirmware(UsbDevice d, boolean useControl, StringBuilder trace) throws Exception {
@@ -109,11 +109,14 @@ public final class MainActivity extends Activity {
             PcvProtocol.Firmware result=transport.exchange(PcvProtocol.firmwareRequest(route),
                     report->PcvProtocol.parseFirmware(report,route),4000,trace);
             trace.append("Firmware reply verified at transport level.\n");
+            PcvReadEngine.Framing framing = result.legacy185
+                    ? PcvReadEngine.Framing.LEGACY_PCV : PcvReadEngine.Framing.POWER_CORE;
+            trace.append("Channel framing: ").append(framing).append('\n');
             String latest="";
             try {
                 PcvReadEngine.Channel[] basic={PcvReadEngine.Channel.RPM,PcvReadEngine.Channel.TPS};
                 trace.append("\nBasic RPM/TPS request:\n");
-                latest=readChannels(transport,basic,trace);
+                latest=readChannels(transport,basic,framing,trace);
                 final String initial=latest;
                 runOnUiThread(()->{if(!isDestroyed()){status.setText("PCV — βασικά κανάλια");details.setText(initial);}});
                 trace.append("\nFull channel request:\n");
@@ -123,7 +126,7 @@ public final class MainActivity extends Activity {
                 do {
                     if(Thread.currentThread().isInterrupted())break;
                     StringBuilder transaction=first?trace:new StringBuilder();
-                    try{latest=readChannels(transport,full,transaction);}
+                    try{latest=readChannels(transport,full,framing,transaction);}
                     catch(Exception failure){if(!first)trace.append(transaction);throw failure;}
                     first=false;
                     final String display=latest;
@@ -137,11 +140,11 @@ public final class MainActivity extends Activity {
             return result;
         }finally{if(claimed)c.releaseInterface(f);c.close();}
     }
-    private String readChannels(PcvUsbTransport transport,PcvReadEngine.Channel[] order,StringBuilder trace) throws Exception {
+    private String readChannels(PcvUsbTransport transport,PcvReadEngine.Channel[] order,PcvReadEngine.Framing framing,StringBuilder trace) throws Exception {
         int route=1+new Random().nextInt(Integer.MAX_VALUE-1);
-        byte[] request=PcvReadEngine.channelRequest(route,order);
-        PcvReadEngine.ReplyReader reader=new PcvReadEngine.ReplyReader(route,PcvReadEngine.GET_CHANNEL_STATUS);
-        byte[] payload=transport.exchange(request,reader::accept,3500,trace);
+        byte[] request=PcvReadEngine.channelRequest(route,order,framing);
+        PcvReadEngine.ReplyReader reader=new PcvReadEngine.ReplyReader(route,PcvReadEngine.GET_CHANNEL_STATUS,framing);
+        byte[] payload=transport.exchange(request,reader::accept,3500,trace,framing);
         try{return PcvReadEngine.format(PcvReadEngine.decodeChannels(order,payload));}
         catch(IllegalArgumentException ex){throw new Exception(ex.getMessage()+"; RX="+hex(payload,payload.length));}
     }

@@ -18,12 +18,17 @@ final class PcvUsbTransport {
     interface Matcher<T> { T accept(byte[] report); }
 
     <T> T exchange(byte[] tx, Matcher<T> matcher, long timeoutMs, StringBuilder trace) throws Exception {
+        return exchange(tx, matcher, timeoutMs, trace, PcvReadEngine.Framing.POWER_CORE);
+    }
+
+    <T> T exchange(byte[] tx, Matcher<T> matcher, long timeoutMs, StringBuilder trace,
+                   PcvReadEngine.Framing framing) throws Exception {
         if(tx==null || tx.length!=64)throw new IllegalArgumentException("Expected 64-byte HID report.");
         ByteBuffer header=ByteBuffer.wrap(tx).order(ByteOrder.LITTLE_ENDIAN);
         int route=header.getInt();
         int cmd=Short.toUnsignedInt(header.getShort());
         int len=Short.toUnsignedInt(header.getShort());
-        if(route<=0 || !((cmd==0xEB&&len==6)||(cmd==5&&len>=7&&len<=38)))
+        if(route<=0 || !((cmd==0xEB&&len==6)||(cmd==5&&len>framing.headerLength&&len<=framing.headerLength+32)))
             throw new IllegalArgumentException("Only firmware and channel-status reads permitted.");
         UsbRequest receive=new UsbRequest(),send=new UsbRequest();
         boolean rxPending=false,txPending=false,txDone=false;
@@ -32,7 +37,7 @@ final class PcvUsbTransport {
         tb.put(tx).flip();
         long deadline=SystemClock.elapsedRealtime()+timeoutMs;
         T result=null;
-        trace.append(String.format(Locale.US,"TX cmd %04X route %08X: ",cmd,route)).append(hex(tx,Math.min(64,2+len))).append('\n');
+        trace.append(String.format(Locale.US,"TX cmd %04X route %08X: ",cmd,route)).append(hex(tx,Math.min(64,8+len-framing.headerLength))).append('\n');
         try {
             if(!receive.initialize(conn,in)||!send.initialize(conn,out))throw new Exception("USB initialize failed.");
             if(!receive.queue(rb))throw new Exception("IN queue failed.");

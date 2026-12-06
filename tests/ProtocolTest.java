@@ -17,7 +17,7 @@ public class ProtocolTest {
       .putInt(0x2F1F4C26).putShort((short)0xEB).putShort((short)12)
       .put(new byte[]{5,8,1,0,0,0}).putInt(0xA65C0000).array();
   PcvProtocol.Firmware old=PcvProtocol.parseFirmware(real,0x2F1F4C26);
-  if(old==null||!old.version.equals("1.8.5 (unverified)")||old.compatibility!=-1)throw new AssertionError("real response");
+  if(old==null||!old.legacy185||!old.version.equals("1.8.5")||old.compatibility!=-1)throw new AssertionError("real response");
   if(PcvProtocol.parseFirmware(real,0x12345678)!=null)throw new AssertionError("real route");
   real[4]=2; real[5]=0x21;
   if(PcvProtocol.parseFirmware(real,0x2F1F4C26)!=null)throw new AssertionError("unsolicited stream");
