@@ -112,7 +112,7 @@ public final class PcvReadEngine {
         return values;
     }
     public static String format(Map<Channel,Double> values) {
-        StringBuilder out=new StringBuilder("Κανάλια PCV (κλίμακα Power Core, υπό επιβεβαίωση)\n");
+        StringBuilder out=new StringBuilder("PCV channels (Power Core scaling, pending verification)\n");
         for(Map.Entry<Channel,Double> e:values.entrySet()) {
             Channel c=e.getKey();double v=e.getValue();
             if(c==Channel.FLAGS) {

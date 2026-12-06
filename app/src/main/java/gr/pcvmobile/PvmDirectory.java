@@ -14,7 +14,7 @@ public final class PvmDirectory {
 
     private void requireRange(int offset, int size) {
         if (offset < 0 || size < 0 || offset > data.limit() - size)
-            throw new IllegalArgumentException("Μη έγκυρο όριο στον κατάλογο PVM.");
+            throw new IllegalArgumentException("Invalid PVM directory range.");
     }
 
     private int fileOffset(int field) {
@@ -25,9 +25,9 @@ public final class PvmDirectory {
         requireRange(offset, 4);
         int count = data.get(offset) & 255;
         int channel = data.get(offset + 1) & 255;
-        if (count == 0) throw new IllegalArgumentException("Κενός άξονας PVM.");
+        if (count == 0) throw new IllegalArgumentException("Empty PVM axis.");
         if (channel != 0x1c && channel != 0xc5)
-            return String.format(Locale.ROOT, "ID %02X · %d σημεία", channel, count);
+            return String.format(Locale.ROOT, "ID %02X · %d points", channel, count);
         requireRange(offset + 4, count * 2);
         StringBuilder values = new StringBuilder(channel == 0x1c ? "RPM " : "TPS (%) ");
         for (int i = 0; i < count; i++) {
@@ -47,21 +47,21 @@ public final class PvmDirectory {
     public static String compare(byte[] first, byte[] second) {
         PvmDirectory a=new PvmDirectory(first), b=new PvmDirectory(second);
         java.util.Map<Integer,Integer> left=a.index(), right=b.index();
-        StringBuilder out=new StringBuilder("Σύγκριση PVM · αρχικός → δεύτερος");
+        StringBuilder out=new StringBuilder("PVM comparison · original → second");
         java.util.Set<Integer> ids=new java.util.LinkedHashSet<>(left.keySet());
         ids.addAll(right.keySet());
         for(int id:ids){
             out.append(String.format(Locale.ROOT,"\n%08X · ",id));
             Integer x=left.get(id), y=right.get(id);
-            if(x==null || y==null){out.append(x==null?"μόνο στον δεύτερο":"μόνο στον αρχικό");continue;}
+            if(x==null || y==null){out.append(x==null?"only in second map":"only in original map");continue;}
             int n=a.cellCount(x), m=b.cellCount(y);
             if(n<=0 || n!=m || !a.axis(a.fileOffset(x+4)).equals(b.axis(b.fileOffset(y+4)))
                     || !a.axis(a.fileOffset(x+8)).equals(b.axis(b.fileOffset(y+8)))){
-                out.append("διαφορετικοί άξονες ή μη υποστηριζόμενη διάταξη");continue;
+                out.append("different axes or unsupported layout");continue;
             }
             int changed=0, ax=a.fileOffset(x+12), by=b.fileOffset(y+12);
             for(int i=0;i<n;i++)if(a.data.get(ax+i)!=b.data.get(by+i))changed++;
-            out.append(changed).append(" / ").append(n).append(" κελιά διαφέρουν");
+            out.append(changed).append(" / ").append(n).append(" cells differ");
         }
         return out.toString();
     }
@@ -73,7 +73,7 @@ public final class PvmDirectory {
         for(int i=0;i<count;i++){
             int entry=entries+i*16;
             if(result.put(data.getInt(entry),entry)!=null)
-                throw new IllegalArgumentException("Αμφίσημη ταυτότητα πίνακα PVM.");
+                throw new IllegalArgumentException("Ambiguous PVM table identity.");
         }
         return result;
     }
@@ -118,29 +118,29 @@ public final class PvmDirectory {
                 return ByteBuffer.wrap(bytes, address, length).slice();
             }
         }
-        throw new IllegalArgumentException("Άγνωστος πίνακας");
+        throw new IllegalArgumentException("Unknown table");
     }
 
     private String describe() {
         requireRange(0, 20);
-        if (data.getInt(0) != 2) throw new IllegalArgumentException("Μη υποστηριζόμενη έκδοση PVM.");
+        if (data.getInt(0) != 2) throw new IllegalArgumentException("Unsupported PVM version.");
         int directory = data.getInt(8);
         requireRange(directory, 8);
         int count = data.getInt(directory);
-        if (count < 1 || count > 256) throw new IllegalArgumentException("Μη υποστηριζόμενος κατάλογος PVM.");
+        if (count < 1 || count > 256) throw new IllegalArgumentException("Unsupported PVM directory.");
         int entries = data.getInt(directory + 4);
         requireRange(entries, 16 * count);
-        StringBuilder out = new StringBuilder("Πίνακες PVM: ").append(count);
+        StringBuilder out = new StringBuilder("PVM tables: ").append(count);
         for (int i = 0; i < count; i++) {
             int entry = entries + i * 16;
             int channel = data.get(entry + 3) & 255;
             requireRange(fileOffset(entry + 12), 1);
             String label = channel>=0xd0 && channel<=0xd3 ? "Fuel "+(channel-0xcf) :
                     channel==0x7c||channel==0x7d ? "Target AFR "+(channel-0x7b) :
-                    channel==0x7e||channel==0x7f ? "Trim "+(channel-0x7d) : "Πίνακας";
+                    channel==0x7e||channel==0x7f ? "Trim "+(channel-0x7d) : "Table";
             boolean tpsRpm=(data.get(fileOffset(entry+4)+1)&255)==0xc5 && (data.get(fileOffset(entry+8)+1)&255)==0x1c;
             out.append("\n\n").append(tpsRpm?"TPS × RPM · ":"").append(label);
-            out.append(String.format(Locale.ROOT,"\nΠίνακας %d · ID %02X\n", i + 1, channel));
+            out.append(String.format(Locale.ROOT,"\nTable %d · ID %02X\n", i + 1, channel));
             out.append(axis(fileOffset(entry + 4))).append('\n');
             out.append(axis(fileOffset(entry + 8)));
         }

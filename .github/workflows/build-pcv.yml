@@ -34,12 +34,12 @@ jobs:
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" PCV-Mobile-v0.13-debug.apk
-          sha256sum PCV-Mobile-v0.13-debug.apk > PCV-Mobile-v0.13-debug.apk.sha256
+          cp "$apk" PCV-Mobile-v0.14-debug.apk
+          sha256sum PCV-Mobile-v0.14-debug.apk > PCV-Mobile-v0.14-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: PCV-Mobile-APK
           path: |
-            PCV-Mobile-v0.13-debug.apk
-            PCV-Mobile-v0.13-debug.apk.sha256
+            PCV-Mobile-v0.14-debug.apk
+            PCV-Mobile-v0.14-debug.apk.sha256
           if-no-files-found: error
