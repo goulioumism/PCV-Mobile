@@ -376,6 +376,73 @@ jobs:
           assert "versionCode 3; versionName '0.3-diagnostic'" in s
           p.write_text(s.replace("versionCode 3; versionName '0.3-diagnostic'","versionCode 4; versionName '0.4-diagnostic'"))
           PY
+      - name: Integrate concurrent USB transport v0.5
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          base=Path("PCV_Mobile_Source")
+          shutil.copyfile("engine/PcvUsbTransport.java",base/"app/src/main/java/gr/pcvmobile/PcvUsbTransport.java")
+          p=base/"app/src/main/java/gr/pcvmobile/MainActivity.java"
+          s=p.read_text()
+          def change(old,new):
+              global s
+              assert s.count(old)==1, old
+              s=s.replace(old,new)
+          change('0.4  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ','0.5  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ')
+          change('Ανάγνωση PCV / Live 5 sec','Ανάγνωση PCV / Live 5 sec')
+          start=s.index('            int route=1+new Random().nextInt(Integer.MAX_VALUE-1);')
+          end=s.index('        }finally{if(claimed)c.releaseInterface(f);c.close();}',start)
+          s=s[:start]+'''            PcvUsbTransport transport=new PcvUsbTransport(c,in,out);
+                      int route=1+new Random().nextInt(Integer.MAX_VALUE-1);
+                      PcvProtocol.Firmware result=transport.exchange(PcvProtocol.firmwareRequest(route),
+                              report->PcvProtocol.parseFirmware(report,route),4000,trace);
+                      trace.append("Firmware reply verified at transport level.\\n");
+                      String latest="";
+                      try {
+                          PcvReadEngine.Channel[] basic={PcvReadEngine.Channel.RPM,PcvReadEngine.Channel.TPS};
+                          trace.append("\\nBasic RPM/TPS request:\\n");
+                          latest=readChannels(transport,basic,trace);
+                          final String initial=latest;
+                          runOnUiThread(()->{if(!isDestroyed()){status.setText("PCV — βασικά κανάλια");details.setText(initial);}});
+                          trace.append("\\nFull channel request:\\n");
+                          PcvReadEngine.Channel[] full=PcvReadEngine.defaultChannels();
+                          long until=SystemClock.elapsedRealtime()+5000;
+                          boolean first=true;
+                          do {
+                              if(Thread.currentThread().isInterrupted())break;
+                              StringBuilder transaction=first?trace:new StringBuilder();
+                              try{latest=readChannels(transport,full,transaction);}
+                              catch(Exception failure){if(!first)trace.append(transaction);throw failure;}
+                              first=false;
+                              final String display=latest;
+                              runOnUiThread(()->{if(!isDestroyed()){status.setText("PCV — ανάγνωση δεδομένων");details.setText(display);}});
+                              Thread.sleep(250);
+                          }while(SystemClock.elapsedRealtime()<until);
+                      } catch(Exception e) {
+                          trace.append("Live request: ").append(e.getMessage()).append("\\n");
+                      }
+                      if(!latest.isEmpty())trace.insert(0,"Τελευταία έγκυρη απάντηση (όχι συνεχής ενημέρωση):\\n"+latest+"\\n");
+                      return result;
+          '''+s[end:]
+          start=s.index('    private String readChannels(')
+          end=s.index('    private static String hex(',start)
+          s=s[:start]+'''    private String readChannels(PcvUsbTransport transport,PcvReadEngine.Channel[] order,StringBuilder trace) throws Exception {
+                  int route=1+new Random().nextInt(Integer.MAX_VALUE-1);
+                  byte[] request=PcvReadEngine.channelRequest(route,order);
+                  PcvReadEngine.ReplyReader reader=new PcvReadEngine.ReplyReader(route,PcvReadEngine.GET_CHANNEL_STATUS);
+                  byte[] payload=transport.exchange(request,reader::accept,3500,trace);
+                  try{return PcvReadEngine.format(PcvReadEngine.decodeChannels(order,payload));}
+                  catch(IllegalArgumentException ex){throw new Exception(ex.getMessage()+"; RX="+hex(payload,payload.length));}
+              }
+          '''+s[end:]
+          p.write_text(s)
+          p=base/"app/build.gradle"
+          s=p.read_text()
+          assert "versionCode 4; versionName '0.4-diagnostic'" in s
+          p.write_text(s.replace("versionCode 4; versionName '0.4-diagnostic'","versionCode 5; versionName '0.5-diagnostic'"))
+          PY
       - name: Run codec tests
         working-directory: PCV_Mobile_Source
         run: |
@@ -390,12 +457,12 @@ jobs:
         run: |
           apk=PCV_Mobile_Source/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" PCV-Mobile-v0.4-debug.apk
-          sha256sum PCV-Mobile-v0.4-debug.apk > PCV-Mobile-v0.4-debug.apk.sha256
+          cp "$apk" PCV-Mobile-v0.5-debug.apk
+          sha256sum PCV-Mobile-v0.5-debug.apk > PCV-Mobile-v0.5-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: PCV-Mobile-APK
           path: |
-            PCV-Mobile-v0.4-debug.apk
-            PCV-Mobile-v0.4-debug.apk.sha256
+            PCV-Mobile-v0.5-debug.apk
+            PCV-Mobile-v0.5-debug.apk.sha256
           if-no-files-found: error
