@@ -35,7 +35,20 @@ final class FeatureRead {
         int[] flagBits={0,2,1,3,5,4,6,8,9}; int mask=1<<flagBits[feature];
         String text=name+"\n"+((features.getInt(4)&mask)!=0?"Ενεργό":"Ανενεργό")+"\nΜέγεθος ρύθμισης: "+cfg.getInt(0)+" bytes";
         if(feature==1 && cfg.limit()>=9)text+="\nΕλάχιστες RPM: "+Short.toUnsignedInt(cfg.getShort(7));
-        if(feature==5 && cfg.limit()>=10)text+="\nTrigger: "+cfg.getShort(5)/10.0+"\nΔιάρκεια: "+Short.toUnsignedInt(cfg.getShort(7))+"\nΔιόρθωση: "+cfg.get(9);
+        if (feature == 5) {
+            if (cfg.limit() >= 7) text += "\nΜεταβολή γκαζιού: " + cfg.getShort(5) / 10.0 + "%";
+            if (cfg.limit() >= 9) text += "\nΔιάρκεια: " + Short.toUnsignedInt(cfg.getShort(7)) + " περιστροφές κινητήρα";
+            if (cfg.limit() >= 10) text += "\nΔιόρθωση καυσίμου: " + cfg.get(9) + "%";
+        }
+        if (feature == 6) {
+            if (cfg.limit() >= 8) text += "\nΦίλτρο TPS: " + ((cfg.getInt(4) & 8) != 0 ? "ενεργό" : "ανενεργό");
+            if (cfg.limit() >= 14) text += "\nΕλάχιστος χρόνος λειτουργίας: " + Integer.toUnsignedLong(cfg.getInt(10)) / 1000.0 + " s";
+            if (cfg.limit() >= 16) text += "\nΌριο θερμοκρασίας (μονάδα αισθητήρα): " + cfg.getShort(14) / 10.0;
+            if (cfg.limit() >= 17) text += "\nΜέγιστος εμπλουτισμός: " + cfg.get(16) + "%";
+            if (cfg.limit() >= 18) text += "\nΜέγιστη μείωση καυσίμου: " + (-cfg.get(17)) + "%";
+            if (cfg.limit() >= 20) text += "\nΣτόχος AFR (ελάχ. – μέγ.): " + (cfg.get(19) & 255) / 10.0 + " – " + (cfg.get(18) & 255) / 10.0;
+            if (cfg.limit() >= 22) text += "\nΔείγμα AFR (ελάχ. – μέγ.): " + (cfg.get(21) & 255) / 10.0 + " – " + (cfg.get(20) & 255) / 10.0;
+        }
         return text;
     }
 }

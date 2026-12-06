@@ -14,7 +14,7 @@ final class MapSnapshot {
     private byte[] get(int address,int n)throws Exception{
         long offset=address&0x7fffffffL;
         long limit=address<0?0x8000:0x200000;
-        if(offset==0 || n<=0 || n>16384 || offset+n>limit)throw new Exception("Μη έγκυρο εύρος πίνακα.");
+        if(offset==0 || n<=0 || n>16384 || offset+n>limit)throw new Exception(String.format(Locale.ROOT,"Μη έγκυρο εύρος πίνακα (διεύθυνση 0x%08X, μήκος %d bytes).",address,n));
         byte[] existing=cache.get(address);
         if(existing!=null && existing.length>=n)return Arrays.copyOf(existing,n);
         total+=n;
