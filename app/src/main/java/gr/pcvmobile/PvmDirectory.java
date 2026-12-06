@@ -94,6 +94,33 @@ public final class PvmDirectory {
         return end-at==n?n:0;
     }
 
+    static String[] editableTables(byte[] bytes) {
+        PvmDirectory map = new PvmDirectory(bytes);
+        java.util.Map<Integer,String> labels = new java.util.LinkedHashMap<>();
+        for (int entry : map.index().values()) {
+            if (map.cellCount(entry) <= 0) continue;
+            int address = map.fileOffset(entry + 12);
+            String channel = String.format(Locale.ROOT, "%02X", map.data.get(entry + 3));
+            String label = labels.get(address);
+            labels.put(address, label == null ? channel : label + ", " + channel);
+        }
+        return labels.values().toArray(new String[0]);
+    }
+
+    static ByteBuffer cells(byte[] bytes, int selected) {
+        PvmDirectory map = new PvmDirectory(bytes);
+        java.util.Set<Integer> seen = new java.util.LinkedHashSet<>();
+        for (int entry : map.index().values()) {
+            int length = map.cellCount(entry);
+            int address = map.fileOffset(entry + 12);
+            if (length > 0 && seen.add(address) && seen.size() == selected + 1) {
+                map.requireRange(address, length);
+                return ByteBuffer.wrap(bytes, address, length).slice();
+            }
+        }
+        throw new IllegalArgumentException("Άγνωστος πίνακας");
+    }
+
     private String describe() {
         requireRange(0, 20);
         if (data.getInt(0) != 2) throw new IllegalArgumentException("Μη υποστηριζόμενη έκδοση PVM.");

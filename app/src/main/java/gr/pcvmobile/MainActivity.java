@@ -115,6 +115,16 @@ public final class MainActivity extends Activity {
         details=text(live,"Δεν έχει πραγματοποιηθεί σύνδεση.",15,0xffb3beca); details.setTextIsSelectable(true);
         mapDetails=text(tables,"Άνοιξε ένα αρχείο PVM.",15,0xffd5e0e9);
         mapDetails.setTextIsSelectable(true);
+        button(tables,"Επεξεργασία κελιών PVM",v->{
+            if (busy || referenceMap == null) return;
+            String[] labels = PvmDirectory.editableTables(referenceMap);
+            new android.app.AlertDialog.Builder(this).setTitle("Πίνακες ανά περιοχή δεδομένων · ID")
+                .setItems(labels,(dialog,index)->editCells(index,labels[index])).show();
+        });
+        button(tables,"Αποθήκευση αντιγράφου PVM",v->{
+            if (!busy && referenceMap != null) startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"edited-map.pvm"),75);
+        });
         button(tables,"Πίνακες από PCV",v->{
             if(capturedTables==null){Toast.makeText(this,"Χρειάζεται πρώτα Get Map.",Toast.LENGTH_SHORT).show();return;}
             try{
@@ -185,6 +195,18 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==75 && resultCode==RESULT_OK && data!=null && data.getData()!=null && referenceMap!=null){
+            byte[] copy=referenceMap.clone();
+            android.net.Uri uri=data.getData();
+            worker.submit(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new java.io.IOException();
+                    out.write(copy);
+                }catch(Exception e){runOnUiThread(()->status.setText("Αποτυχία αποθήκευσης PVM."));return;}
+                runOnUiThread(()->status.setText("Το αντίγραφο PVM αποθηκεύτηκε."));
+            });
+            return;
+        }
         if(requestCode==74 && resultCode==RESULT_OK && data!=null && data.getData()!=null && snapshot!=null){
             final String content=snapshot;final android.net.Uri uri=data.getData();
             worker.submit(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
@@ -224,6 +246,29 @@ public final class MainActivity extends Activity {
             featureIndex=-1; logDestination=data.getData();
             requestQuery();
         }
+    }
+    private void editCells(int table, String label) {
+        java.nio.ByteBuffer cells = PvmDirectory.cells(referenceMap, table);
+        String[] rows = new String[cells.capacity()];
+        for (int i = 0; i < rows.length; i++) rows[i] = (i + 1) + "     " + (cells.get(i) & 255);
+        new android.app.AlertDialog.Builder(this).setTitle("Κελί · ακατέργαστη τιμή (ID " + label + ")")
+            .setItems(rows,(list,cell)->{
+                android.widget.EditText value = new android.widget.EditText(this);
+                value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                value.setText(Integer.toString(cells.get(cell) & 255));
+                value.selectAll();
+                new android.app.AlertDialog.Builder(this).setTitle("Κελί " + (cell+1) + " · ID " + label)
+                    .setMessage("Τιμή byte 0–255 για όλους τους αναγραφόμενους πίνακες.")
+                    .setView(value).setNegativeButton("Ακύρωση",null)
+                    .setPositiveButton("Αλλαγή",(dialog,ok)->{
+                        try {
+                            int raw = Integer.parseInt(value.getText().toString());
+                            if (raw < 0 || raw > 255) throw new NumberFormatException();
+                            cells.put(cell,(byte)raw);
+                            status.setText("Αλλαγή στο τοπικό PVM. Αποθήκευσε αντίγραφο.");
+                        } catch (NumberFormatException e) { status.setText("Χρειάζεται ακέραιος 0–255."); }
+                    }).show();
+            }).show();
     }
     private void setBusy(boolean value){busy=value;getMap.setEnabled(!value&&selected!=null);openMap.setEnabled(!value);compareMap.setEnabled(!value&&referenceMap!=null);if(!value)logDestination=null;record.setEnabled(!value&&selected!=null);stop.setEnabled(false);controlMode.setEnabled(!value);scan.setEnabled(!value);query.setEnabled(!value&&selected!=null);}
     private void requestQuery(){
