@@ -39,6 +39,11 @@ public final class MainActivity extends Activity {
     private String snapshot;
     private org.json.JSONArray capturedTables;
     private byte[] referenceMap;
+    private byte[] previousMap;
+
+    private void rememberChange(byte[] before) {
+        if (!java.util.Arrays.equals(before,referenceMap)) previousMap=before;
+    }
     private PcvReadEngine.Channel[] liveChannels=PcvReadEngine.defaultChannels();
     private android.net.Uri logDestination;
     private CheckBox controlMode;
@@ -91,7 +96,15 @@ public final class MainActivity extends Activity {
         text(features,"Warmup Fuel · unverified on firmware 1.8.5",14,0xffb3beca);
         LinearLayout transfers=section(footer);
         transfers.setOrientation(LinearLayout.HORIZONTAL);
-        getMap=button(transfers,"Get Map",v->{if(!busy && selected!=null){featureIndex=-2;requestQuery();}});
+        getMap=button(transfers,"Get Map",v->{
+            if(!busy && selected!=null){
+                capturedTables=null;
+                snapshot=null;
+                exportSnapshot.setEnabled(false);
+                featureIndex=-2;
+                requestQuery();
+            }
+        });
         Button send=button(transfers,"Send Map",v->{});
         for(Button action:new Button[]{getMap,send}){
             LinearLayout.LayoutParams half=new LinearLayout.LayoutParams(0,-2,1);
@@ -124,6 +137,32 @@ public final class MainActivity extends Activity {
         details=text(live,"No device connected.",15,0xffb3beca); details.setTextIsSelectable(true);
         mapDetails=text(tables,"Open a PVM map to view its tables.",15,0xffd5e0e9);
         mapDetails.setTextIsSelectable(true);
+        button(tables,"View RPM × TPS grid",v->{
+            if (busy || referenceMap == null) {
+                Toast.makeText(this,"Open a PVM map first.",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] ids=PvmDirectory.editableTables(referenceMap);
+            new android.app.AlertDialog.Builder(this).setTitle("Select table IDs")
+                .setItems(ids,(dialog,index)->{
+                    String first=ids[index].split(",")[0];
+                    int id=Integer.parseInt(first,16);
+                    String unit=id>=0xd0 && id<=0xd3 ? "Fuel (%)" :
+                        id==0x7c || id==0x7d ? "Target AFR" : "Raw bytes";
+                    TextView grid=new TextView(this);
+                    grid.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    grid.setTextSize(13);
+                    grid.setPadding(dp(12),dp(8),dp(12),dp(8));
+                    grid.setText(PvmDirectory.comparisonGrid(referenceMap,index));
+                    HorizontalScrollView horizontal=new HorizontalScrollView(this);
+                    horizontal.addView(grid);
+                    ScrollView vertical=new ScrollView(this);
+                    vertical.addView(horizontal);
+                    new android.app.AlertDialog.Builder(this).setTitle(unit+" · "+ids[index])
+                        .setMessage("Comparison preview · verify against Control Center.")
+                        .setView(vertical).setPositiveButton("Close",null).show();
+                }).show();
+        });
         button(tables,"Map Notes",v->{
             if (busy || referenceMap == null) {
                 Toast.makeText(this,"Open a PVM map first.",Toast.LENGTH_SHORT).show();
@@ -139,7 +178,9 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Apply",null).create();
             dialog.setOnShowListener(ignored->dialog.getButton(-1).setOnClickListener(apply->{
                 try {
+                    byte[] before=referenceMap.clone();
                     PvmDirectory.setNotes(referenceMap,input.getText().toString());
+                    rememberChange(before);
                     status.setText("Map notes updated. Save a PVM copy to keep your changes.");
                     dialog.dismiss();
                 } catch(IllegalArgumentException ex){input.setError(ex.getMessage());}
@@ -152,9 +193,32 @@ public final class MainActivity extends Activity {
             new android.app.AlertDialog.Builder(this).setTitle("Tables by shared data region · IDs")
                 .setItems(labels,(dialog,index)->editCells(index,labels[index])).show();
         });
+        button(tables,"Undo last map edit",v->{
+            if(busy)return;
+            if(previousMap==null){status.setText("No local edit to undo.");return;}
+            referenceMap=previousMap;
+            previousMap=null;
+            status.setText("Last local map edit undone.");
+        });
         button(tables,"Save PVM copy",v->{
             if (!busy && referenceMap != null) startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"edited-map.pvm"),75);
+        });
+        button(tables,"Compare device tables with PVM",v->{
+            if(busy)return;
+            if(referenceMap==null || capturedTables==null){status.setText("Open a PVM and read device tables first.");return;}
+            try{
+                byte[] matched=PvmDirectory.applyCapturedTables(referenceMap,capturedTables);
+                String comparison=PvmDirectory.compare(referenceMap,matched);
+                new android.app.AlertDialog.Builder(this).setTitle("Open PVM → captured device tables")
+                    .setMessage(comparison).setNegativeButton("Close",null)
+                    .setPositiveButton("Use captured cells",(dialog,choice)->{
+                        byte[] before=referenceMap;
+                        referenceMap=matched;
+                        rememberChange(before);
+                        status.setText("Local PVM now uses captured table cells. Save a copy.");
+                    }).show();
+            }catch(IllegalArgumentException | org.json.JSONException e){status.setText("Cannot match device tables: "+e.getMessage());}
         });
         button(tables,"View device tables",v->{
             if(capturedTables==null){Toast.makeText(this,"Use Get Map first.",Toast.LENGTH_SHORT).show();return;}
@@ -291,6 +355,7 @@ public final class MainActivity extends Activity {
                     else{
                         description=PvmDirectory.describe(contents);
                         referenceMap=contents;
+                        previousMap=null;
                     }
                 }catch(Exception e){description="Could not read PVM: "+e.getMessage();}
                 final String message=description;
@@ -306,23 +371,50 @@ public final class MainActivity extends Activity {
     private void editCells(int table, String label) {
         java.nio.ByteBuffer cells = PvmDirectory.cells(referenceMap, table);
         String[] rows = new String[cells.capacity()];
-        for (int i = 0; i < rows.length; i++) rows[i] = (i + 1) + "     " + (cells.get(i) & 255);
-        new android.app.AlertDialog.Builder(this).setTitle("Cell · raw value (ID " + label + ")")
+        String[] coordinates = PvmDirectory.cellCoordinates(referenceMap, table);
+        int channel=Integer.parseInt(label.split(",")[0],16);
+        String unit=channel>=0xd0 && channel<=0xd3 ? "Fuel (%)" :
+            channel==0x7c || channel==0x7d ? "Target AFR" : "Raw byte";
+        for (int i = 0; i < rows.length; i++)
+            rows[i] = coordinates[i] + "     " + PvmDirectory.displayCell(channel,cells.get(i) & 255);
+        new android.app.AlertDialog.Builder(this).setTitle(unit+" · ID " + label)
             .setItems(rows,(list,cell)->{
                 android.widget.EditText value = new android.widget.EditText(this);
-                value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-                value.setText(Integer.toString(cells.get(cell) & 255));
+                value.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                    android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                value.setMaxLines(8);
+                value.setText(PvmDirectory.displayCell(channel,cells.get(cell) & 255));
                 value.selectAll();
-                new android.app.AlertDialog.Builder(this).setTitle("Cell " + (cell+1) + " · ID " + label)
-                    .setMessage("Enter a byte from 0 to 255. This changes every listed table.")
+                new android.app.AlertDialog.Builder(this).setTitle(coordinates[cell] + " · ID " + label)
+                    .setMessage(unit + " · Enter a value or paste rows with tab-separated columns. Changes apply to every listed table ID.")
                     .setView(value).setNegativeButton("Cancel",null)
+                    .setNeutralButton("Range tools",(dialog,which)->{
+                        String[] actions={"Copy cells","Interpolate along TPS","Interpolate along RPM"};
+                        new android.app.AlertDialog.Builder(this).setTitle("Range tools")
+                            .setItems(actions,(menu,action)->new android.app.AlertDialog.Builder(this).setTitle("Select opposite corner")
+                            .setItems(coordinates,(range,end)->{
+                                if(action!=0) {
+                                    try {
+                                        byte[] before=referenceMap.clone();
+                                        int count=PvmDirectory.interpolate(referenceMap,table,cell,end,action==1);
+                                        rememberChange(before);
+                                        status.setText(count+" local cells changed by interpolation.");
+                                    } catch(IllegalArgumentException ex){status.setText(ex.getMessage());}
+                                    return;
+                                }
+                                String text=PvmDirectory.copyCells(referenceMap,table,cell,end);
+                                android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);
+                                clipboard.setPrimaryClip(ClipData.newPlainText("PCV table cells",text));
+                                status.setText("Table selection copied.");
+                            }).show()).show();
+                    })
                     .setPositiveButton("Change",(dialog,ok)->{
                         try {
-                            int raw = Integer.parseInt(value.getText().toString());
-                            if (raw < 0 || raw > 255) throw new NumberFormatException();
-                            cells.put(cell,(byte)raw);
-                            status.setText("Local PVM changed. Save a copy to keep your edits.");
-                        } catch (NumberFormatException e) { status.setText("Enter a whole number from 0 to 255."); }
+                            byte[] before=referenceMap.clone();
+                            int count=PvmDirectory.pasteCells(referenceMap,table,cell,value.getText().toString());
+                            rememberChange(before);
+                            status.setText(count+" local cells updated. Save a PVM copy to keep your edits.");
+                        } catch (IllegalArgumentException | ArithmeticException e) { status.setText("Invalid selection or value. Check the range and precision."); }
                     }).show();
             }).show();
     }
