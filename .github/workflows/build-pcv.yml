@@ -198,6 +198,48 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Patch USB diagnostics v0.2
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("PCV_Mobile_Source/app/src/main/java/gr/pcvmobile/MainActivity.java")
+          s=p.read_text()
+          def change(old,new):
+              global s
+              assert s.count(old)==1, old
+              s=s.replace(old,new)
+          change("private Button scan, query;", "private Button scan, query;\n    private CheckBox controlMode;")
+          change('0.1  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ','0.2  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ')
+          change('details=text(root,"Δεν έχει πραγματοποιηθεί σύνδεση."', '''controlMode=new CheckBox(this);
+                  controlMode.setText("Εναλλακτική αποστολή HID SET_REPORT");
+                  controlMode.setTextColor(0xffb3beca); root.addView(controlMode);
+                  details=text(root,"Δεν έχει πραγματοποιηθεί σύνδεση."''')
+          change('busy=value;scan.setEnabled(!value);','busy=value;controlMode.setEnabled(!value);scan.setEnabled(!value);')
+          change('worker.submit(()->{try{PcvProtocol.Firmware fw=readFirmware(d);','final boolean useControl=controlMode.isChecked(); final StringBuilder trace=new StringBuilder();\n        worker.submit(()->{try{PcvProtocol.Firmware fw=readFirmware(d,useControl,trace);')
+          change('fw.compatibility+"\\nΔεν έγινε εγγραφή."','fw.compatibility+"\\nΔεν έγινε εγγραφή.\\n"+trace')
+          change('details.setText(ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage());','details.setText(trace.toString()+"\\nERROR: "+(ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage()));')
+          change('readFirmware(UsbDevice d) throws Exception','readFirmware(UsbDevice d, boolean useControl, StringBuilder trace) throws Exception')
+          change('claimed=c.claimInterface(f,true);if(!claimed)throw new Exception("Αποτυχία claimInterface.");','claimed=c.claimInterface(f,true);if(!claimed)throw new Exception("Αποτυχία claimInterface.");\n            trace.append("HID claim OK\\n");')
+          change('if(length<=0||length>=descriptor.length','trace.append("Descriptor length: ").append(length).append("\\n");\n            if(length>0&&length<descriptor.length)trace.append(hex(descriptor,length)).append("\\n");\n            if(length<=0||length>=descriptor.length')
+          change('if(transfer(c,out,packet,1000)!=packet.length)throw new Exception("Αποτυχία αποστολής read-only request.");','''trace.append("TX 0xEB via ").append(useControl?"HID SET_REPORT":"interrupt OUT").append("\\n").append(hex(packet,packet.length)).append("\\n");
+                      int sent;
+                      try {
+                          sent=useControl?c.controlTransfer(0x21,0x09,0x0200,f.getId(),packet,packet.length,3000):transfer(c,out,packet,3000);
+                      } catch(Exception e) { throw new Exception("TX failed: "+e.getMessage()); }
+                      trace.append("TX bytes: ").append(sent).append("\\n");
+                      if(sent!=packet.length)throw new Exception("TX failed: incomplete report.");
+                      trace.append("Waiting for interrupt IN 0x81...\\n");''')
+          change('long deadline=SystemClock.elapsedRealtime()+1500;','long deadline=SystemClock.elapsedRealtime()+5000;')
+          change('int n=transfer(c,in,reply,Math.max(1,deadline-SystemClock.elapsedRealtime()));if(n==64)','int n;try{n=transfer(c,in,reply,Math.max(1,deadline-SystemClock.elapsedRealtime()));}catch(Exception e){throw new Exception("RX failed: "+e.getMessage());}trace.append("RX bytes: ").append(n).append("\\n");if(n>0&&n<=64)trace.append(hex(reply,n)).append("\\n");if(trace.length()>16000)throw new Exception("RX diagnostic limit reached.");if(n==64)')
+          change('    private int transfer(','''    private static String hex(byte[] data,int count){StringBuilder s=new StringBuilder();for(int i=0;i<count;i++){if(i>0)s.append(' ');s.append(String.format(Locale.US,"%02X",data[i]&255));}return s.toString();}
+              private int transfer(''')
+          p.write_text(s)
+          p=Path("PCV_Mobile_Source/app/build.gradle")
+          s=p.read_text()
+          assert "versionCode 1; versionName '0.1-diagnostic'" in s
+          p.write_text(s.replace("versionCode 1; versionName '0.1-diagnostic'","versionCode 2; versionName '0.2-diagnostic'"))
+          PY
       - name: Run codec tests
         working-directory: PCV_Mobile_Source
         run: |
@@ -211,12 +253,12 @@ jobs:
         run: |
           apk=PCV_Mobile_Source/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" PCV-Mobile-v0.1-debug.apk
-          sha256sum PCV-Mobile-v0.1-debug.apk > PCV-Mobile-v0.1-debug.apk.sha256
+          cp "$apk" PCV-Mobile-v0.2-debug.apk
+          sha256sum PCV-Mobile-v0.2-debug.apk > PCV-Mobile-v0.2-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: PCV-Mobile-APK
           path: |
-            PCV-Mobile-v0.1-debug.apk
-            PCV-Mobile-v0.1-debug.apk.sha256
+            PCV-Mobile-v0.2-debug.apk
+            PCV-Mobile-v0.2-debug.apk.sha256
           if-no-files-found: error
