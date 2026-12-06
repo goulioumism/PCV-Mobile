@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
       - name: Extract original source project
         shell: bash
         run: |
@@ -307,12 +308,81 @@ jobs:
           assert "versionCode 2; versionName '0.2-diagnostic'" in s
           p.write_text(s.replace("versionCode 2; versionName '0.2-diagnostic'","versionCode 3; versionName '0.3-diagnostic'"))
           PY
+      - name: Integrate channel engine v0.4
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          base=Path("PCV_Mobile_Source")
+          shutil.copyfile("engine/PcvReadEngine.java",base/"app/src/main/java/gr/pcvmobile/PcvReadEngine.java")
+          shutil.copyfile("engine/EngineTest.java",base/"tests/EngineTest.java")
+          p=base/"app/src/main/java/gr/pcvmobile/MainActivity.java"
+          s=p.read_text()
+          def change(old,new):
+              global s
+              assert s.count(old)==1, old
+              s=s.replace(old,new)
+          change('0.3  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ','0.4  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ')
+          change('Ανάγνωση έκδοσης firmware','Ανάγνωση PCV / Live 5 sec')
+          change('if(result!=null){trace.append("Matched reply: ").append(hex(reply,n)).append("\\n");return result;}',
+          '''if(result!=null){
+                              trace.setLength(0);
+                              trace.append("Matched firmware reply: ").append(hex(reply,n)).append("\\n");
+                              try{
+                                  long liveUntil=SystemClock.elapsedRealtime()+5000;
+                                  String latest="";
+                                  do{
+                                      if(Thread.currentThread().isInterrupted())break;
+                                      latest=readChannels(c,in,out);
+                                      final String display=latest;
+                                      runOnUiThread(()->{
+                                          if(isDestroyed())return;
+                                          status.setText("PCV συνδεδεμένο — ανάγνωση δεδομένων");
+                                          details.setText(display);
+                                      });
+                                      Thread.sleep(250);
+                                  }while(SystemClock.elapsedRealtime()<liveUntil);
+                                  trace.insert(0,latest+"\\n");
+                              }catch(Exception e){
+                                  trace.append("Firmware επικοινωνία OK. Live κανάλια: ").append(e.getMessage()).append("\\n");
+                              }
+                              return result;
+                          }''')
+          change('    private static String hex(','''    private String readChannels(UsbDeviceConnection c, UsbEndpoint in, UsbEndpoint out) throws Exception {
+                  PcvReadEngine.Channel[] order=PcvReadEngine.defaultChannels();
+                  int route=1+new Random().nextInt(Integer.MAX_VALUE-1);
+                  byte[] request=PcvReadEngine.channelRequest(route,order);
+                  if(transfer(c,out,request,1000)!=request.length)throw new Exception("Channel TX incomplete");
+                  PcvReadEngine.ReplyReader reader=new PcvReadEngine.ReplyReader(route,PcvReadEngine.GET_CHANNEL_STATUS);
+                  long deadline=SystemClock.elapsedRealtime()+1500;
+                  int reports=0;
+                  while(SystemClock.elapsedRealtime()<deadline && reports++<1000){
+                      byte[] packet=new byte[64];
+                      int n=transfer(c,in,packet,Math.max(1,deadline-SystemClock.elapsedRealtime()));
+                      if(n!=64)continue;
+                      byte[] payload=reader.accept(packet);
+                      if(payload!=null){
+                          try {return PcvReadEngine.format(PcvReadEngine.decodeChannels(order,payload));}
+                          catch(IllegalArgumentException ex){throw new Exception(ex.getMessage()+"; RX="+hex(payload,payload.length));}
+                      }
+                  }
+                  throw new Exception("No matching channel response (0x0005).");
+              }
+              private static String hex(''')
+          p.write_text(s)
+          p=base/"app/build.gradle"
+          s=p.read_text()
+          assert "versionCode 3; versionName '0.3-diagnostic'" in s
+          p.write_text(s.replace("versionCode 3; versionName '0.3-diagnostic'","versionCode 4; versionName '0.4-diagnostic'"))
+          PY
       - name: Run codec tests
         working-directory: PCV_Mobile_Source
         run: |
           mkdir -p test-classes
-          javac -d test-classes app/src/main/java/gr/pcvmobile/PcvProtocol.java tests/ProtocolTest.java
+          javac -d test-classes app/src/main/java/gr/pcvmobile/PcvProtocol.java app/src/main/java/gr/pcvmobile/PcvReadEngine.java tests/ProtocolTest.java tests/EngineTest.java
           java -cp test-classes ProtocolTest
+          java -cp test-classes EngineTest
       - name: Build signed debug APK
         working-directory: PCV_Mobile_Source
         run: gradle --no-daemon :app:assembleDebug
@@ -320,12 +390,12 @@ jobs:
         run: |
           apk=PCV_Mobile_Source/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" PCV-Mobile-v0.3-debug.apk
-          sha256sum PCV-Mobile-v0.3-debug.apk > PCV-Mobile-v0.3-debug.apk.sha256
+          cp "$apk" PCV-Mobile-v0.4-debug.apk
+          sha256sum PCV-Mobile-v0.4-debug.apk > PCV-Mobile-v0.4-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: PCV-Mobile-APK
           path: |
-            PCV-Mobile-v0.3-debug.apk
-            PCV-Mobile-v0.3-debug.apk.sha256
+            PCV-Mobile-v0.4-debug.apk
+            PCV-Mobile-v0.4-debug.apk.sha256
           if-no-files-found: error
