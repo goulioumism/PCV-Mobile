@@ -240,6 +240,73 @@ jobs:
           assert "versionCode 1; versionName '0.1-diagnostic'" in s
           p.write_text(s.replace("versionCode 1; versionName '0.1-diagnostic'","versionCode 2; versionName '0.2-diagnostic'"))
           PY
+      - name: Patch measured PCV reply v0.3
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          base=Path("PCV_Mobile_Source")
+          p=base/"app/src/main/java/gr/pcvmobile/PcvProtocol.java"
+          s=p.read_text()
+          old='''        if (b.getInt() != route || Short.toUnsignedInt(b.getShort()) != READ_FIRMWARE_INFO
+                          || Short.toUnsignedInt(b.getShort()) != 14) return null;
+                  int a = Byte.toUnsignedInt(b.get()), c = Byte.toUnsignedInt(b.get());
+                  int d = Byte.toUnsignedInt(b.get()), e = Byte.toUnsignedInt(b.get());
+                  return new Firmware(e + "." + d + "." + c + "." + a, Integer.toUnsignedLong(b.getInt()));'''
+          new='''        if (b.getInt() != route || Short.toUnsignedInt(b.getShort()) != READ_FIRMWARE_INFO) return null;
+                  int length = Short.toUnsignedInt(b.getShort());
+                  if (length != 12 && length != 14) return null;
+                  int a = Byte.toUnsignedInt(b.get()), c = Byte.toUnsignedInt(b.get());
+                  int d = Byte.toUnsignedInt(b.get()), e = Byte.toUnsignedInt(b.get());
+                  if (length == 12) {
+                      // Observed physical PCV: six-byte payload. Do not interpret USB padding
+                      // as a 32-bit compatibility value. Version layout is provisional.
+                      String candidate = e == 0 ? d+"."+c+"."+a : e+"."+d+"."+c+"."+a;
+                      return new Firmware(candidate+" (unverified)", -1);
+                  }
+                  return new Firmware(e + "." + d + "." + c + "." + a, Integer.toUnsignedLong(b.getInt()));'''
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          p=base/"app/src/main/java/gr/pcvmobile/MainActivity.java"
+          s=p.read_text()
+          def change(old,new):
+              global s
+              assert s.count(old)==1, old
+              s=s.replace(old,new)
+          change('0.2  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ','0.3  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ')
+          change('root.addView(controlMode);','root.addView(controlMode); controlMode.setVisibility(View.GONE);')
+          change('status.setText("Firmware: "+fw.version);','status.setText("Επικοινωνία PCV OK. Firmware: "+fw.version);')
+          change('"+fw.compatibility+"','"+(fw.compatibility<0?"Άγνωστο (απάντηση 6 bytes)":Long.toString(fw.compatibility))+"')
+          change('status.setText("Αποσύνδεση USB. Κάνε νέα αναζήτηση."); selected=null; query.setEnabled(false);','''UsbDevice detached=intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                          if(detached!=null && selected!=null && detached.getDeviceId()==selected.getDeviceId()){
+                              status.setText("Αποσύνδεση PCV. Κάνε νέα αναζήτηση."); selected=null; query.setEnabled(false);
+                          }''')
+          change('trace.append("RX bytes: ").append(n).append("\\n");if(n>0&&n<=64)trace.append(hex(reply,n)).append("\\n");if(trace.length()>16000)throw new Exception("RX diagnostic limit reached.");','if(trace.length()<1800){trace.append("RX bytes: ").append(n).append("\\n");if(n>0&&n<=64)trace.append(hex(reply,n)).append("\\n");}')
+          change('if(result!=null)return result;','if(result!=null){trace.append("Matched reply: ").append(hex(reply,n)).append("\\n");return result;}')
+          change('Δεν έχει δοκιμαστεί σε πραγματικό PCV.','Η επικοινωνία USB έχει επιβεβαιωθεί σε PCV. Η ερμηνεία των δεδομένων παραμένει υπό έλεγχο.')
+          p.write_text(s)
+          p=base/"tests/ProtocolTest.java"
+          s=p.read_text()
+          marker='  System.out.println('
+          assert s.count(marker)==1
+          s=s.replace(marker,'''  // First actual response transcribed from the user's USB diagnostic screenshot.
+            byte[] real=ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0x2F1F4C26).putShort((short)0xEB).putShort((short)12)
+                .put(new byte[]{5,8,1,0,0,0}).putInt(0xA65C0000).array();
+            PcvProtocol.Firmware old=PcvProtocol.parseFirmware(real,0x2F1F4C26);
+            if(old==null||!old.version.equals("1.8.5 (unverified)")||old.compatibility!=-1)throw new AssertionError("real response");
+            if(PcvProtocol.parseFirmware(real,0x12345678)!=null)throw new AssertionError("real route");
+            real[4]=2; real[5]=0x21;
+            if(PcvProtocol.parseFirmware(real,0x2F1F4C26)!=null)throw new AssertionError("unsolicited stream");
+            real[4]=(byte)0xeb; real[5]=0; real[6]=11;
+            if(PcvProtocol.parseFirmware(real,0x2F1F4C26)!=null)throw new AssertionError("invalid length");
+          '''+marker)
+          p.write_text(s)
+          p=base/"app/build.gradle"
+          s=p.read_text()
+          assert "versionCode 2; versionName '0.2-diagnostic'" in s
+          p.write_text(s.replace("versionCode 2; versionName '0.2-diagnostic'","versionCode 3; versionName '0.3-diagnostic'"))
+          PY
       - name: Run codec tests
         working-directory: PCV_Mobile_Source
         run: |
@@ -253,12 +320,12 @@ jobs:
         run: |
           apk=PCV_Mobile_Source/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" PCV-Mobile-v0.2-debug.apk
-          sha256sum PCV-Mobile-v0.2-debug.apk > PCV-Mobile-v0.2-debug.apk.sha256
+          cp "$apk" PCV-Mobile-v0.3-debug.apk
+          sha256sum PCV-Mobile-v0.3-debug.apk > PCV-Mobile-v0.3-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: PCV-Mobile-APK
           path: |
-            PCV-Mobile-v0.2-debug.apk
-            PCV-Mobile-v0.2-debug.apk.sha256
+            PCV-Mobile-v0.3-debug.apk
+            PCV-Mobile-v0.3-debug.apk.sha256
           if-no-files-found: error
