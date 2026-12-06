@@ -124,6 +124,28 @@ public final class MainActivity extends Activity {
         details=text(live,"No device connected.",15,0xffb3beca); details.setTextIsSelectable(true);
         mapDetails=text(tables,"Open a PVM map to view its tables.",15,0xffd5e0e9);
         mapDetails.setTextIsSelectable(true);
+        button(tables,"Map Notes",v->{
+            if (busy || referenceMap == null) {
+                Toast.makeText(this,"Open a PVM map first.",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String notes=PvmDirectory.notes(referenceMap);
+            if(notes==null){status.setText("Unsupported map notes layout.");return;}
+            EditText input=new EditText(this);
+            input.setMinLines(3);
+            input.setText(notes.replace("\r\n","\n"));
+            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
+                .setTitle("Map Notes").setView(input).setNegativeButton("Cancel",null)
+                .setPositiveButton("Apply",null).create();
+            dialog.setOnShowListener(ignored->dialog.getButton(-1).setOnClickListener(apply->{
+                try {
+                    PvmDirectory.setNotes(referenceMap,input.getText().toString());
+                    status.setText("Map notes updated. Save a PVM copy to keep your changes.");
+                    dialog.dismiss();
+                } catch(IllegalArgumentException ex){input.setError(ex.getMessage());}
+            }));
+            dialog.show();
+        });
         button(tables,"Edit PVM cells",v->{
             if (busy || referenceMap == null) return;
             String[] labels = PvmDirectory.editableTables(referenceMap);

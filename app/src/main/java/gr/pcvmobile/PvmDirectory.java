@@ -121,6 +121,36 @@ public final class PvmDirectory {
         throw new IllegalArgumentException("Unknown table");
     }
 
+    private static int notesOffset(byte[] bytes) {
+        if (bytes.length < 20) return -1;
+        ByteBuffer header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        int start = header.getInt(16);
+        if (header.getInt(0) != 2 || start < 20 || bytes.length - start != 256) return -1;
+        for (int i = start; i < bytes.length; i++) if (bytes[i] == 0) return start;
+        return -1;
+    }
+
+    static String notes(byte[] bytes) {
+        int start = notesOffset(bytes);
+        if (start < 0) return null;
+        int end = start;
+        while (bytes[end] != 0) end++;
+        return new String(bytes, start, end-start, java.nio.charset.StandardCharsets.ISO_8859_1);
+    }
+
+    static void setNotes(byte[] bytes, String text) {
+        int start = notesOffset(bytes);
+        if (start < 0) throw new IllegalArgumentException("Unsupported notes layout.");
+        String normalized = text.replace("\r\n","\n").replace("\n","\r\n");
+        java.nio.charset.Charset charset = java.nio.charset.StandardCharsets.ISO_8859_1;
+        if (!charset.newEncoder().canEncode(normalized) || normalized.indexOf(0) >= 0)
+            throw new IllegalArgumentException("Use Latin-1 text without null characters.");
+        byte[] replacement = normalized.getBytes(charset);
+        if (replacement.length > 255) throw new IllegalArgumentException("Map notes exceed 255 bytes.");
+        System.arraycopy(replacement, 0, bytes, start, replacement.length);
+        bytes[start + replacement.length] = 0;
+    }
+
     private String describe() {
         requireRange(0, 20);
         if (data.getInt(0) != 2) throw new IllegalArgumentException("Unsupported PVM version.");
