@@ -2,6 +2,6 @@ plugins { id 'com.android.application' }
 android {
     namespace 'gr.pcvmobile'
     compileSdk 35
-    defaultConfig { applicationId 'gr.pcvmobile'; minSdk 26; targetSdk 35; versionCode 8; versionName '0.8-diagnostic' }
+    defaultConfig { applicationId 'gr.pcvmobile'; minSdk 26; targetSdk 35; versionCode 9; versionName '0.9-diagnostic' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

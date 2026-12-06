@@ -50,11 +50,11 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(24),dp(40),dp(24),dp(24)); root.setBackgroundColor(Color.rgb(17,24,32)); scroll.addView(root); setContentView(scroll);
         text(root,"PCV MOBILE",28,0xff62d7b3); text(root,"Yamaha FZ8  ·  USB diagnostics",16,0xffb3beca);
-        text(root,"0.8  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ",13,0xfff0bc78);
+        text(root,"0.9  /  ΜΟΝΟ ΑΝΑΓΝΩΣΗ",13,0xfff0bc78);
         status=text(root,"Σύνδεσε το PCV μέσω USB OTG με τον κινητήρα σβηστό.",19,0xfff3f6f9);
         scan=button(root,"Αναζήτηση USB",v->scanDevices());
         button(root,"Επιλογή ζωντανών καναλιών",v->chooseChannels());
-        query=button(root,"Ανάγνωση PCV / Live 5 sec",v->requestQuery()); query.setEnabled(false);
+        query=button(root,"Ζωντανά δεδομένα",v->requestQuery()); query.setEnabled(false);
         record=button(root,"Συνεχής καταγραφή σε CSV",v->{
             if (selected == null || busy) return;
             Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
             startActivityForResult(create, CREATE_LOG);
         });
         record.setEnabled(false);
-        stop=button(root,"Διακοπή καταγραφής",v->{stopping=true;stop.setEnabled(false);});
+        stop=button(root,"Διακοπή",v->{stopping=true;stop.setEnabled(false);});
         stop.setEnabled(false);
         openMap=button(root,"Άνοιγμα χάρτη PVM",v->startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),72));
@@ -146,7 +146,7 @@ public final class MainActivity extends Activity {
             requestQuery();
         }
     }
-    private void setBusy(boolean value){busy=value;openMap.setEnabled(!value);compareMap.setEnabled(!value&&referenceMap!=null);if(!value)logDestination=null;record.setEnabled(!value&&selected!=null);stop.setEnabled(value&&logDestination!=null&&!stopping&&selected!=null);controlMode.setEnabled(!value);scan.setEnabled(!value);query.setEnabled(!value&&selected!=null);}
+    private void setBusy(boolean value){busy=value;openMap.setEnabled(!value);compareMap.setEnabled(!value&&referenceMap!=null);if(!value)logDestination=null;record.setEnabled(!value&&selected!=null);stop.setEnabled(false);controlMode.setEnabled(!value);scan.setEnabled(!value);query.setEnabled(!value&&selected!=null);}
     private void requestQuery(){
         if(busy||selected==null)return; stopping=false; setBusy(true);
         if(usb.hasPermission(selected)){startQuery(selected);return;}
@@ -155,7 +155,7 @@ public final class MainActivity extends Activity {
         catch(Exception ex){status.setText("Άδεια USB: "+ex.getMessage());setBusy(false);}
     }
     private void startQuery(UsbDevice d){
-        setBusy(true); status.setText("Έλεγχος πρωτοκόλλου USB…");
+        setBusy(true); stop.setEnabled(true); status.setText("Έλεγχος πρωτοκόλλου USB…");
         final android.net.Uri destination=logDestination; final StringBuilder trace=new StringBuilder();
         worker.submit(()->{try{PcvProtocol.Firmware fw=readFirmware(d,destination,trace);runOnUiThread(()->{if(isDestroyed())return;status.setText(selected==null?"Αποσύνδεση PCV.": "Λήξη ανάγνωσης PCV · "+fw.version);details.setText("Απάντηση PCV επιβεβαιώθηκε από route και command.\nCompatibility: "+(fw.compatibility<0?"Άγνωστο":Long.toString(fw.compatibility))+"\nΔεν έγινε εγγραφή.\n"+trace);setBusy(false);});}
         catch(Exception ex){runOnUiThread(()->{if(isDestroyed())return;status.setText("Δεν επιβεβαιώθηκε επικοινωνία.");details.setText(trace.toString()+"\nERROR: "+(ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage()));setBusy(false);});}});
@@ -190,16 +190,15 @@ public final class MainActivity extends Activity {
             try {
                 PcvReadEngine.Channel[] basic={PcvReadEngine.Channel.RPM,PcvReadEngine.Channel.TPS};
                 trace.append("\nBasic RPM/TPS request:\n");
+                if(stopping || Thread.currentThread().isInterrupted())return result;
                 latest=readChannels(transport,basic,framing,trace,null);
                 final String initial=latest;
                 runOnUiThread(()->{if(!isDestroyed()&&selected!=null&&!stopping){status.setText("PCV — βασικά κανάλια");details.setText(initial);}});
                 trace.append("\nFull channel request:\n");
                 PcvReadEngine.Channel[] full=liveChannels;
-                long until=SystemClock.elapsedRealtime()+5000;
                 try(java.io.BufferedWriter log = destination==null ? null : openLog(destination,full)){
                 boolean first=true;
-                do {
-                    if(stopping || Thread.currentThread().isInterrupted())break;
+                while (!stopping && !Thread.currentThread().isInterrupted()) {
                     StringBuilder transaction=first?trace:new StringBuilder();
                     try{latest=readChannels(transport,full,framing,transaction,log);}
                     catch(Exception failure){if(!first)trace.append(transaction);throw failure;}
@@ -207,7 +206,7 @@ public final class MainActivity extends Activity {
                     final String display=latest;
                     runOnUiThread(()->{if(!isDestroyed()&&selected!=null&&!stopping){status.setText("PCV — ανάγνωση δεδομένων");details.setText(display);}});
                     Thread.sleep(250);
-                }while(destination!=null || SystemClock.elapsedRealtime()<until);
+                }
                 }
             } catch(Exception e) {
                 trace.append("Live request: ").append(e.getMessage()).append("\n");
