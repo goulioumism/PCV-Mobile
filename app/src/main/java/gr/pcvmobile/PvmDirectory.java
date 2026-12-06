@@ -108,7 +108,12 @@ public final class PvmDirectory {
             int entry = entries + i * 16;
             int channel = data.get(entry + 3) & 255;
             requireRange(fileOffset(entry + 12), 1);
-            out.append(String.format(Locale.ROOT,"\n\nΠίνακας %d · ID %02X\n", i + 1, channel));
+            String label = channel>=0xd0 && channel<=0xd3 ? "Fuel "+(channel-0xcf) :
+                    channel==0x7c||channel==0x7d ? "Target AFR "+(channel-0x7b) :
+                    channel==0x7e||channel==0x7f ? "Trim "+(channel-0x7d) : "Πίνακας";
+            boolean tpsRpm=(data.get(fileOffset(entry+4)+1)&255)==0xc5 && (data.get(fileOffset(entry+8)+1)&255)==0x1c;
+            out.append("\n\n").append(tpsRpm?"TPS × RPM · ":"").append(label);
+            out.append(String.format(Locale.ROOT,"\nΠίνακας %d · ID %02X\n", i + 1, channel));
             out.append(axis(fileOffset(entry + 4))).append('\n');
             out.append(axis(fileOffset(entry + 8)));
         }
