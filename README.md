@@ -7,3 +7,5 @@ Build with JDK 17, Gradle 8.9, Android SDK 35 and build-tools 35.0.0. Open the r
 Select live channels for display and CSV from the seven channels used by the verified 0.6 full read. Open a PVM and select a second file to compare changed cell counts for matching table IDs, identical RPM/TPS axes and tightly packed single-byte grids.
 
 Version 0.10 groups Live, Features and Tables. Feature inspection uses version-gated, read-only FRAM discovery on firmware 1.8.5. Physical validation is pending. Get Map, Send Map, Warmup Fuel and configuration writes are unavailable.
+
+0.11 adds experimental read-only USB table capture for firmware 1.8.5 with raw JSON export. It follows the C3 Mobile default directory, eight-byte table list and 16-byte headers. Export is available only after reading all supported valid tables. This is not a restorable PVM or a complete configuration backup.

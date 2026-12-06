@@ -28,7 +28,7 @@ final class PcvUsbTransport {
         int route=header.getInt();
         int cmd=Short.toUnsignedInt(header.getShort());
         int len=Short.toUnsignedInt(header.getShort());
-        boolean configRead=framing==PcvReadEngine.Framing.LEGACY_PCV && (cmd==3 || cmd==6) && len==10 && (cmd!=6 || header.getInt(8)==0x5000) && header.getShort(12)>0 && header.getShort(12)<=44;
+        boolean configRead=framing==PcvReadEngine.Framing.LEGACY_PCV && (cmd==3 || cmd==6) && len==10 && header.getInt(8)>=0 && header.getInt(8)<=(cmd==3?0x8000:0x200000)-header.getShort(12) && header.getShort(12)>0 && header.getShort(12)<=44;
         if(route<=0 || !(configRead||(cmd==0xEB&&len==6)||(cmd==5&&len>framing.headerLength&&len<=framing.headerLength+32)))
             throw new IllegalArgumentException("Only firmware and channel-status reads permitted.");
         UsbRequest receive=new UsbRequest(),send=new UsbRequest();

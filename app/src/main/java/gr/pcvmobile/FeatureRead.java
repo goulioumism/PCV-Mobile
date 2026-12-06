@@ -4,7 +4,7 @@ import java.nio.*;
 import java.util.concurrent.ThreadLocalRandom;
 
 final class FeatureRead {
-    private static ByteBuffer read(PcvUsbTransport usb,int offset,int count,boolean fram,StringBuilder trace) throws Exception {
+    static ByteBuffer read(PcvUsbTransport usb,int offset,int count,boolean fram,StringBuilder trace) throws Exception {
         int limit=fram?0x8000:0x200000;
         if(offset<=0 || count<1 || count>44 || offset>limit-count)throw new Exception("Μη έγκυρη διεύθυνση ρύθμισης.");
         int route=ThreadLocalRandom.current().nextInt(1,Integer.MAX_VALUE), cmd=fram?3:6;
