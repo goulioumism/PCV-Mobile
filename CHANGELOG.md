@@ -2,6 +2,9 @@
 
 Develop and release from `main`. Record user-visible changes under the relevant version.
 
+## Unreleased
+- Added reproducible map capture and editing regression tests to the Android build.
+
 ## 0.17
 - Get Map discovers the default table address using the legacy device information request and reads the directory, axes and cell data from FRAM. Replayed against three PVM samples. Physical firmware 1.8.5 verification is pending.
 
