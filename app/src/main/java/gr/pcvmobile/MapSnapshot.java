@@ -14,7 +14,7 @@ final class MapSnapshot {
     private byte[] get(int address,int n)throws Exception{
         long offset=address&0x7fffffffL;
         long limit=address<0?0x8000:0x200000;
-        if(offset==0 || n<=0 || n>16384 || offset+n>limit)throw new Exception(String.format(Locale.ROOT,"Invalid table range (address 0x%08X, length %d bytes).",address,n));
+        if(address==0 || n<=0 || n>16384 || offset+n>limit)throw new Exception(String.format(Locale.ROOT,"Invalid table range (address 0x%08X, length %d bytes).",address,n));
         byte[] existing=cache.get(address);
         if(existing!=null && existing.length>=n)return Arrays.copyOf(existing,n);
         total+=n;
@@ -38,12 +38,19 @@ final class MapSnapshot {
         for(int i=0;i<n;i++)values.put(Short.toUnsignedInt(b.getShort(4+i*2)));
         return new JSONObject().put("channel",id).put("rawValues",values);
     }
-    JSONObject capture()throws Exception{
-        int list=le(get(0x5000,24)).getInt(4);
+    private static int directoryPointer(int encoded)throws Exception{
+        int offset=encoded & Integer.MAX_VALUE;
+        if(offset<0x6000 || offset>0x67ff)throw new Exception(String.format(Locale.ROOT,"Invalid legacy directory pointer 0x%08X.",encoded));
+        return offset | Integer.MIN_VALUE;
+    }
+
+    JSONObject capture(int defaultTable)throws Exception{
+        if(defaultTable<0x5000 || defaultTable>0x6000)throw new Exception("Invalid default address table.");
+        int list=directoryPointer(le(get(defaultTable,24)).getInt(4));
         ByteBuffer directory=le(get(list,8));
         int count=directory.getInt(), address=directory.getInt();
         if(count<1||count>100)throw new Exception("Invalid table count.");
-        ByteBuffer headers=le(get(address,count*16));
+        ByteBuffer headers=le(get(directoryPointer(address),count*16));
         JSONArray tables=new JSONArray();
         for(int i=0;i<count;i++){
             int flags=headers.getInt(),x=headers.getInt(),y=headers.getInt(),data=headers.getInt();
@@ -52,13 +59,13 @@ final class MapSnapshot {
             if(!(channel>=0xd0 && channel<=0xd7 || channel>=0x7a && channel<=0x7f))
                 throw new Exception("Unsupported table channel "+channel);
             JSONObject table=new JSONObject().put("position",flags&63).put("header",Integer.toUnsignedLong(flags)).put("channel",channel);
-            JSONObject ax=axis(x);table.put("x",ax);
+            JSONObject ax=axis(x | Integer.MIN_VALUE);table.put("x",ax);
             int cells=ax.getJSONArray("rawValues").length();
             if((flags&128)!=0){
-                JSONObject ay=axis(y);table.put("y",ay);cells*=ay.getJSONArray("rawValues").length();
+                JSONObject ay=axis(y | Integer.MIN_VALUE);table.put("y",ay);cells*=ay.getJSONArray("rawValues").length();
             }
             JSONArray values=new JSONArray();
-            for(byte v:get(data,cells))values.put(v&255);
+            for(byte v:get(data | Integer.MIN_VALUE,cells))values.put(v&255);
             tables.put(table.put("rawCells",values));
         }
         if(tables.length()==0)throw new Exception("Empty directory.");

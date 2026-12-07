@@ -4,9 +4,20 @@ import java.nio.*;
 import java.util.concurrent.ThreadLocalRandom;
 
 final class FeatureRead {
+    static int defaultTable(PcvUsbTransport usb,StringBuilder trace)throws Exception{
+        int route=ThreadLocalRandom.current().nextInt(1,Integer.MAX_VALUE);
+        byte[] request=ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN).putInt(route)
+            .putShort((short)0xea).putShort((short)6).array();
+        return usb.exchange(request,report->{
+            ByteBuffer reply=ByteBuffer.wrap(report).order(ByteOrder.LITTLE_ENDIAN);
+            if(reply.getInt()!=route || reply.getShort()!=0xea)return null;
+            if(reply.getShort()!=37 || reply.get()!=0)throw new IllegalArgumentException("Invalid device information reply.");
+            return reply.getInt(9+20);
+        },3500,trace,PcvReadEngine.Framing.LEGACY_PCV);
+    }
     static ByteBuffer read(PcvUsbTransport usb,int offset,int count,boolean fram,StringBuilder trace) throws Exception {
         int limit=fram?0x8000:0x200000;
-        if(offset<=0 || count<1 || count>44 || offset>limit-count)throw new Exception("Invalid configuration address.");
+        if(offset<0 || (!fram && offset==0) || count<1 || count>44 || offset>limit-count)throw new Exception("Invalid configuration address.");
         int route=ThreadLocalRandom.current().nextInt(1,Integer.MAX_VALUE), cmd=fram?3:6;
         byte[] tx=ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN).putInt(route).putShort((short)cmd)
                 .putShort((short)10).putInt(offset).putShort((short)count).array();
@@ -19,6 +30,7 @@ final class FeatureRead {
         return ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
     }
     private static ByteBuffer block(PcvUsbTransport usb,int address,int limit,StringBuilder trace)throws Exception{
+        if(address==0)throw new Exception("Missing configuration address.");
         int offset=address&0x7fffffff;
         int size=read(usb,offset,4,true,trace).getInt();
         if(size<4 || size>0x8000-offset)throw new Exception("Unknown configuration size.");
@@ -52,4 +64,3 @@ final class FeatureRead {
         return text;
     }
 }
-

@@ -464,7 +464,7 @@ public final class MainActivity extends Activity {
                     if(stopping || Thread.currentThread().isInterrupted())throw new InterruptedException("Stop");
                     return FeatureRead.read(transport,address&0x7fffffff,count,address<0,new StringBuilder()).array();
                 });
-                org.json.JSONObject map=reader.capture();
+                org.json.JSONObject map=reader.capture(FeatureRead.defaultTable(transport,trace));
                 String json=map.toString();
                 int n=map.getJSONArray("tables").length();
                 runOnUiThread(()->{if(!isDestroyed()){capturedTables=map.optJSONArray("tables");snapshot=json;exportSnapshot.setEnabled(true);
