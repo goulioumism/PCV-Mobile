@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dynojet Power Commander V: VID 0x10B6, PID 0x0502 -->
+    <usb-device vendor-id="4278" product-id="1282" />
+</resources>
