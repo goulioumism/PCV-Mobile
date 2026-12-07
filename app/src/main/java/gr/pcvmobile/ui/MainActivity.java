@@ -24,6 +24,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -37,6 +38,7 @@ import gr.pcvmobile.map.DeviceMapIO;
 import gr.pcvmobile.map.MapOps;
 import gr.pcvmobile.map.PcvMap;
 import gr.pcvmobile.map.PvmFile;
+import gr.pcvmobile.pcv.AutoTuneConfig;
 import gr.pcvmobile.pcv.Channels;
 import gr.pcvmobile.pcv.LiveSampler;
 import gr.pcvmobile.pcv.PcvClient;
@@ -454,6 +456,7 @@ public final class MainActivity extends Activity {
         LinearLayout p = page(holder);
         LinearLayout actions = Ui.row(this);
         actions.addView(Ui.button(this, "Refresh", Style.PRIMARY, v -> refreshDeviceInfo()));
+        actions.addView(Ui.button(this, "AutoTune", Style.TONAL, v -> openAutoTune()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "Probe channels", Style.TONAL, v -> probeChannels()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "FRAM backup", Style.TONAL, v -> framBackup()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "Backups", Style.OUTLINE, v -> showBackups()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
@@ -470,8 +473,8 @@ public final class MainActivity extends Activity {
 
         LinearLayout safe = Ui.card(this);
         safe.addView(Ui.caption(this, "Safety"));
-        safe.addView(Ui.text(this, "• Only fuel, target AFR and AutoTune tables are ever written.\n"
-                + "• A backup of the PCV map is saved before every write, and every write is read back and verified.\n"
+        safe.addView(Ui.text(this, "• Only fuel, target AFR and AutoTune tables, and the AutoTune settings, are ever written.\n"
+                + "• A backup is saved before every write, and every write is read back and verified.\n"
                 + "• Writing is refused while the engine is running.", 13, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 6, 0, 0));
         p.addView(safe, Ui.margins(this, -1, -2, 0, 0, 12, 0, 0));
         return holder.get(0);
@@ -1132,11 +1135,7 @@ public final class MainActivity extends Activity {
         busy("Checking the PCV…");
         io.execute(() -> {
             try {
-                int rpmIdx = sampler.indexOf(Channels.RPM);
-                if (rpmIdx >= 0) {
-                    LiveSampler.Sample s = sampler.poll(c);
-                    if (s.raw[rpmIdx] != 0) throw new IOException("Engine is running (" + s.raw[rpmIdx] + " rpm). Stop the engine, leave the ignition on, and try again.");
-                }
+                requireEngineOff(c);
                 busyText("Backing up the current PCV map…");
                 PcvMap before = DeviceMapIO.read(c, (w, d, t) -> busyText("Backup: " + w));
                 File backup = saveBackup(before, "before-write");
@@ -1189,6 +1188,173 @@ public final class MainActivity extends Activity {
                 fail("Write map", e);
             }
         });
+    }
+
+    /** Refuses unless the PCV reports 0 rpm. */
+    private void requireEngineOff(PcvClient c) throws IOException {
+        int rpmIdx = sampler.indexOf(Channels.RPM);
+        if (rpmIdx < 0) {
+            sampler.probe(c, this::log);
+            rpmIdx = sampler.indexOf(Channels.RPM);
+            main.post(this::rebuildLiveViews);
+        }
+        if (rpmIdx < 0) throw new IOException("Can't read engine RPM from the PCV, so writing is refused. Check the Log tab.");
+        LiveSampler.Sample s = sampler.poll(c);
+        if (s.raw[rpmIdx] != 0) throw new IOException("Engine is running (" + s.raw[rpmIdx] + " rpm). Stop the engine, leave the ignition on, and try again.");
+    }
+
+    // ------------------------------------------------------------ AutoTune settings
+
+    private void openAutoTune() {
+        PcvClient c = requireClient();
+        if (c == null) return;
+        boolean wasLive = liveRunning;
+        stopLive();
+        busy("Reading AutoTune settings…");
+        io.execute(() -> {
+            try {
+                AutoTuneConfig cfg = AutoTuneConfig.read(c);
+                log(String.format(Locale.US, "AutoTune settings: feature table %04X, block %04X, enabled=%b",
+                        cfg.featureAddr, cfg.autoTuneAddr, cfg.enabled()));
+                main.post(() -> {
+                    unbusy();
+                    showAutoTune(c, cfg, wasLive);
+                });
+            } catch (IOException e) {
+                fail("Read AutoTune settings", e);
+                if (wasLive) main.post(this::startLive);
+            }
+        });
+    }
+
+    private void showAutoTune(PcvClient c, AutoTuneConfig cfg, boolean wasLive) {
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        CheckBox enabled = check("AutoTune on", cfg.enabled());
+        f.addView(enabled);
+        EditText enrich = numberField(String.valueOf(cfg.maxEnrichment()), false);
+        EditText enlean = numberField(String.valueOf(cfg.maxEnleanment()), false);
+        f.addView(labeled("Max fuel it may add (%)", enrich));
+        f.addView(labeled("Max fuel it may remove (%)", enlean));
+        CheckBox reqRun = check("Wait for engine run time", cfg.requireRunTime());
+        EditText runTime = numberField(fmt(cfg.runTimeSeconds()), false);
+        f.addView(reqRun, Ui.margins(this, -1, -2, 0, 0, 10, 0, 0));
+        f.addView(labeled("Run time (s)", runTime));
+        CheckBox reqTemp = check("Wait for engine temperature", cfg.requireTemperature());
+        EditText temp = numberField(fmt(cfg.engineTemperature()), true);
+        f.addView(reqTemp, Ui.margins(this, -1, -2, 0, 0, 10, 0, 0));
+        f.addView(labeled("Engine temperature", temp));
+        f.addView(Ui.text(this, String.format(Locale.US,
+                "Read from the PCV, not editable here: target AFR range %.1f–%.1f, sample AFR range %.1f–%.1f, closed-loop rate %d.",
+                cfg.minTargetAfr(), cfg.maxTargetAfr(), cfg.minSampleAfr(), cfg.maxSampleAfr(), cfg.closedLoopRate()),
+                12, Ui.MUTED), Ui.margins(this, -1, -2, 0, 0, 12, 0, 4));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(f);
+        new AlertDialog.Builder(this).setTitle("AutoTune settings").setView(sv)
+                .setPositiveButton("Save to PCV", (d, w) -> {
+                    try {
+                        cfg.setEnabled(enabled.isChecked());
+                        cfg.setMaxEnrichment(parseInt(enrich));
+                        cfg.setMaxEnleanment(parseInt(enlean));
+                        cfg.setRequireRunTime(reqRun.isChecked());
+                        cfg.setRunTimeSeconds(parseNum(runTime));
+                        cfg.setRequireTemperature(reqTemp.isChecked());
+                        cfg.setEngineTemperature(parseNum(temp));
+                    } catch (IllegalArgumentException ex) {
+                        toast(ex.getMessage());
+                        if (wasLive) startLive();
+                        return;
+                    }
+                    if (!cfg.changed()) {
+                        toast("Nothing changed");
+                        if (wasLive) startLive();
+                        return;
+                    }
+                    writeAutoTune(c, cfg, wasLive);
+                })
+                .setNegativeButton("Cancel", (d, w) -> {
+                    if (wasLive) startLive();
+                })
+                .setCancelable(false).show();
+    }
+
+    private void writeAutoTune(PcvClient c, AutoTuneConfig cfg, boolean wasLive) {
+        busy("Writing AutoTune settings…");
+        io.execute(() -> {
+            try {
+                requireEngineOff(c);
+                File b = saveConfigBackup(cfg);
+                cfg.write(c);
+                log("AutoTune settings written and verified (backup " + b.getName() + ")");
+                main.post(() -> {
+                    unbusy();
+                    new AlertDialog.Builder(this).setTitle("Done")
+                            .setMessage("AutoTune is now " + (cfg.enabled() ? "ON" : "OFF")
+                                    + ". Written and verified by reading it back.\n\nTurn the ignition off and on before starting the engine.")
+                            .setPositiveButton("OK", null).show();
+                    if (wasLive) startLive();
+                });
+            } catch (IOException e) {
+                fail("Write AutoTune settings", e);
+            }
+        });
+    }
+
+    /** Text file with the original bytes and their FRAM addresses, for manual recovery. */
+    private File saveConfigBackup(AutoTuneConfig cfg) throws IOException {
+        File dir = new File(getExternalFilesDir(null), "backups");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        File f = new File(dir, "pcv-autotune-before-" + stamp() + ".txt");
+        try (FileWriter w = new FileWriter(f)) {
+            w.write(String.format(Locale.US, "Feature Address Table @ FRAM %04X\n%s\n", cfg.featureAddr, HidFrame.hex(cfg.originalFeatureBytes())));
+            w.write(String.format(Locale.US, "AutoTune settings @ FRAM %04X\n%s\n", cfg.autoTuneAddr, HidFrame.hex(cfg.originalBlockBytes())));
+        }
+        return f;
+    }
+
+    private CheckBox check(String label, boolean on) {
+        CheckBox b = new CheckBox(this);
+        b.setText(label);
+        b.setTextColor(Ui.TEXT);
+        b.setChecked(on);
+        return b;
+    }
+
+    private EditText numberField(String value, boolean signed) {
+        EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | (signed ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0));
+        e.setText(value);
+        e.setTextColor(Ui.TEXT);
+        e.setSelectAllOnFocus(true);
+        return e;
+    }
+
+    private View labeled(String label, View field) {
+        LinearLayout r = Ui.row(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.addView(Ui.text(this, label, 14, Ui.MUTED), new LinearLayout.LayoutParams(0, -2, 1.4f));
+        r.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+        return r;
+    }
+
+    private static double parseNum(EditText e) {
+        try {
+            return Double.parseDouble(e.getText().toString().trim().replace(',', '.'));
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Not a number: " + e.getText());
+        }
+    }
+
+    private static int parseInt(EditText e) {
+        double v = parseNum(e);
+        if (v != Math.rint(v)) throw new IllegalArgumentException("Whole numbers only: " + e.getText());
+        return (int) v;
+    }
+
+    private static String fmt(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.US, "%.1f", v);
     }
 
     private File saveBackup(PcvMap m, String tag) throws IOException {

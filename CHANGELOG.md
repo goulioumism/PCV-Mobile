@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-12-08
+Protocol fixes from the official PC5 driver code (unpacked from Power Core and read), checked against the capture.
+- Fixed live data ("no live channels"): the channel reply has no status byte. Each value has its type's size, and requests are grouped to stay within 128 bytes.
+- Fixed map writes timing out: maps are now sent like the official software, inside map edit mode (0x5002 … 0x5003). Previously the app sent "clear errors" and "update device" after every chunk.
+- New: AutoTune settings on the Device tab. You can turn AutoTune on or off and set max enrichment, max enleanment, and the run-time and temperature conditions. Writes only the changed bytes, then clear errors + update device, then reads back and verifies. A backup of the old bytes is saved first.
+- Writes are refused unless the PCV reports 0 rpm.
+
 ## 1.1.0 — 2026-12-07
 New look; no protocol changes.
 - Fixed: the header sat under the status bar on Android 15 (edge-to-edge). The app now pads itself clear of the status bar, navigation bar and display cutout on every Android version.

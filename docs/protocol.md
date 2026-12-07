@@ -4,8 +4,8 @@ Sources:
 - **Capture**: USBPcap of the official software talking to the owner's PC5, firmware 0.1.8.5
   (`1.pcapng`, 51 s: connect, map read, configuration writes). This is the primary evidence.
 - **Map file**: the owner's `after.pvm` saved by the official software.
-- **Host library**: `DJ.Devices.PC5.dll` carved from `Power Core.exe` (static IL reading only),
-  used only for channel names/types/precision.
+- **Host library**: `DJ.Devices.PC5.dll` and `DJ.Devices.dll` unpacked from `Power Core.exe`
+  (static IL reading): the PC5 USB driver, channel tables and configuration layouts.
 
 ## Transport
 USB HID, VID 10B6 PID 0502, interface class 3, interrupt IN 0x81 / OUT 0x01, 64-byte reports, no report id.
@@ -21,18 +21,37 @@ The device constantly sends unsolicited command 0x2102 (CAN pass-through) on oth
 > The v0.1–v0.5 apps assumed `length = 6 + payload`. That is why they misread the
 > firmware reply as 6 bytes and why their channel requests never matched.
 
-## Commands (all seen in the capture)
-| cmd | request | reply |
-|---|---|---|
-| 0x03 read FRAM | addr u32, count u16 (≤256 per request) | status u8 (0 = ok) + data |
-| 0x06 read flash | same | same |
-| 0x04 write FRAM | addr u32, count u16, data | 4 zero bytes |
-| 0x5001 then 0x5000 | empty; sent after **every** 0x04 | 4 zero bytes |
-| 0x05 channel status | channel ids, 1 byte each | status u8 (1 = ok) + values in request order |
-| 0xEA boot info | empty | status u8 + 8 × u32 |
-| 0xEB firmware | empty | version bytes b3.b2.b1.b0 (`05 08 01 00` = 0.1.8.5) + u32 |
+## Commands
+Sources: the capture, and the official PC5 driver code (`DJ.Devices.PC5.dll`,
+`BaseMainUsbDriver` / `BaseUsbDriver`, unpacked from `Power Core.exe` and read as IL, 2026-12-08).
 
-All writes the official software made in the capture fit in one report (≤ 50 data bytes); the app does the same.
+| cmd | request | reply | driver name |
+|---|---|---|---|
+| 0x03 read FRAM | addr u32, count u16 (≤256 per request) | status u8 (0 = ok) + data | ReadFram |
+| 0x06 read flash | same | same | ReadFlash |
+| 0x04 write FRAM | addr u32 (no 0x80000000 bit), count u16 (≤475), data | 4 bytes, first = 0 for ACK; 1250 ms, 3 tries | WriteFramMemory |
+| 0x5000 | empty | u32 0 = ok | UpdateDevice (PCV reloads its configuration) |
+| 0x5001 | empty | u32 0 = ok | ClearErrors |
+| 0x5002 | empty | 1 byte, 0 = ok | EnterEditMode |
+| 0x5003 | empty | 1 byte, 0 = ok | ExitEditMode |
+| 0x05 channel status | channel ids, 1 byte each | **values only**, each the size of its type, in request order; 500 ms | GetChannelStatus |
+| 0xEA boot info | empty | status u8 + 8 × u32 | |
+| 0xEB firmware | empty | version bytes b3.b2.b1.b0 (`05 08 01 00` = 0.1.8.5) + u32 | ReadFirmwareInfo |
+
+### Write sequences used by the official software
+- **Map tables** (`MapWriter.Write`): 0x5002, then 0x04 for each changed block, then 0x5003. No 0x5000/0x5001.
+- **Configuration** (`BaseProvider.WriteDataFile`): 0x04 for each changed block, then 0x5001, then 0x5000.
+  This is the sequence in the capture (it wrote only configuration blocks).
+
+Up to v1.1 the app sent 0x5001 + 0x5000 after every 50-byte map chunk and never entered edit mode; map writes timed out.
+The app keeps each 0x04 within one report (≤ 50 data bytes), as in the capture.
+
+### Channel status
+`GetChannelStatus` rejects a reply whose length differs from the sum of the type sizes
+(U8/S8 1, U16/S16 2, U32/S32 4). There is no status byte. The capture agrees: `1B 1D` returned
+`01 00 00` (MapPosition = 1, Speed = 0), and the 11-channel poll returned 25 bytes.
+Up to v1.1 the app read the first value byte as a status flag, so almost every channel was dropped.
+The driver groups channels so that one reply stays within 128 bytes.
 
 ## Memory map (owner's PCV)
 - flash 0x5000 — default address table: `14 00 00 00 | 80006000 table list | 00010000 | 80006800 FRAM address table | 00008000 | 00007000 RO flash table`
@@ -52,12 +71,25 @@ records, data blocks and notes. Verified: every table, axis and data byte of `af
 the FRAM contents read in the capture.
 
 ## Live channels
-Ids/precision from the host library (e.g. 1C RPM, C5 TPS ÷10, E0 AFR ÷100, 7C target ÷10,
-7E trim ÷100, 8E AutoTune flags, 8F system flags). Value sizes are measured per device by
-requesting each channel alone: channel 2A is 1 byte on firmware 0.1.8.5, while the library says 2.
+Ids/type/precision from the host library (e.g. 1C RPM U16, C5 TPS U16 ÷10, E0 AFR U16 ÷100,
+7C target U8 ÷10, 7E trim S16 ÷100, 8E AutoTune flags U32, 8F system flags U32).
+
+## Configuration blocks (from the driver's Configs classes; matches the capture)
+- FRAM address table (0x6800, 68 bytes): size u32, then u32 addresses; +4 = Feature Address Table.
+- Feature Address Table (0x6844 on the owner's PCV, 44 bytes): size u32 | feature flags u32 |
+  MapSwitch, QuickShifter, RevLimiter, RevXtend, StartFuel, AccelPump, **AutoTune (+32)**, LaunchControl,
+  SpeedLimiter addresses (u32). Feature flag bits: 0 MapSwitch, 1 RevLimit, 2 QuickShift, 3 RevXtend,
+  4 AccelPump, 5 StartFuel, **6 AutoTune**, 7 O2 cold override, 8 LaunchControl, 9 SpeedLimiter,
+  10 direct pressure compensation. The owner's PCV: flags 0x70 (AccelPump, StartFuel, AutoTune on).
+- AutoTune (0x690E, 46 bytes): size u32 | flags u32 (0 require run time, 1 require temperature,
+  2 require hardware switch, 3 TPS filter, 4 sensor check, 5 interpolation) | closed-loop rate u8 |
+  min closed-loop rate u8 | engine run time u32 ms | engine temperature s16 ÷10 | max enrichment s8 % |
+  max enleanment stored as −% | max/min target AFR ÷10 | max/min sample AFR ÷10 | TPS filter (6) |
+  enrichment aggressiveness (4) | enleanment aggressiveness (4) | sensor check (6) | hardware switch (4).
+  The capture changed run time 601 s → 600 s.
+
+The app edits only: the AutoTune feature bit, AutoTune flags bits 0–1, run time, engine temperature,
+max enrichment and max enleanment (the fields on the official AutoTune page).
 
 ## Not known yet
-- Meaning of the configuration blocks the capture wrote (FRAM 0x690E, 0x6870, 0x6844, 0x6879),
-  so AutoTune / accel-pump settings are not editable in the app.
-- Bit layout of the AutoTune and system flag words (shown as hex).
-- What 0x5001/0x5000 do internally; the app only reproduces the observed sequence.
+- Bit layout of the live AutoTune and system flag channels (shown as hex).

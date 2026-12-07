@@ -8,9 +8,9 @@ import java.util.Locale;
 /**
  * Live channels. Ids, names, nominal types and decimal precision come from the
  * Dynojet PC5 host library (DeviceChannelStatus.GetChannelType/GetChannelPrecision).
- * The value size actually used on the wire is measured on the connected device
- * (see {@link PcvClient#probeChannel}), because firmware 0.1.8.5 differs from the
- * newer host for at least one channel.
+ * The size on the wire is the type's size (U8/S8 1, U16/S16 2, U32/S32 4), as in
+ * DeviceChannelStatus.GetChannelValueSize; the captured 11-channel poll of the
+ * owner's PCV adds up exactly to these sizes.
  */
 public final class Channels {
     private Channels() {}

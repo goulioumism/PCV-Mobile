@@ -195,14 +195,32 @@ public final class DeviceMapIO {
         return plan;
     }
 
-    /** Executes a plan, then reads every block back and compares. */
+    /**
+     * Executes a plan the way the official software sends a map (MapWriter.Write):
+     * enter edit mode, write the changed bytes, exit edit mode. Then reads every
+     * write back and compares.
+     */
     public static void execute(PcvClient c, PcvMap map, Plan plan, Progress p) throws IOException {
         int total = plan.writes.size();
-        for (int i = 0; i < total; i++) {
-            long[] w = plan.writes.get(i);
-            if (p != null) p.step(String.format(Locale.US, "Writing %d bytes at %06X", w[1], w[0]), i, total);
-            c.writeFram(w[0], plan.data.get(i));
+        if (p != null) p.step("Entering edit mode", 0, total);
+        c.enterEditMode();
+        IOException failure = null;
+        try {
+            for (int i = 0; i < total; i++) {
+                long[] w = plan.writes.get(i);
+                if (p != null) p.step(String.format(Locale.US, "Writing %d bytes at %06X", w[1], w[0]), i, total);
+                c.writeFram(w[0], plan.data.get(i));
+            }
+        } catch (IOException e) {
+            failure = e;
+        } finally {
+            try {
+                c.exitEditMode();
+            } catch (IOException e) {
+                if (failure == null) failure = e;
+            }
         }
+        if (failure != null) throw failure;
         if (p != null) p.step("Verifying", total, total);
         for (int i = 0; i < total; i++) {
             long[] w = plan.writes.get(i);

@@ -11,6 +11,7 @@ import gr.pcvmobile.map.DeviceMapIO;
 import gr.pcvmobile.map.MapOps;
 import gr.pcvmobile.map.PcvMap;
 import gr.pcvmobile.map.PvmFile;
+import gr.pcvmobile.pcv.AutoTuneConfig;
 import gr.pcvmobile.pcv.Channels;
 import gr.pcvmobile.pcv.LiveSampler;
 import gr.pcvmobile.pcv.PcvClient;
@@ -81,16 +82,62 @@ public class DeviceMapIOTest {
         assertArrayEquals(m.tables.get(0).block.data, again.tables.get(0).block.data);
         // nothing left to write
         assertEquals(0, DeviceMapIO.plan(client, again, null).writes.size());
-        // every write was followed by both commits, as in the capture
-        int w = 0;
+        // map writes are wrapped in edit mode, as MapWriter.Write does, with no config commit
+        int enter = dev.commands.indexOf("5002"), exit = dev.commands.indexOf("5003");
+        assertTrue(enter >= 0 && exit > enter);
         for (int i = 0; i < dev.commands.size(); i++) {
-            if (dev.commands.get(i).equals("4")) {
-                w++;
-                assertEquals("5001", dev.commands.get(i + 1));
-                assertEquals("5000", dev.commands.get(i + 2));
-            }
+            if (dev.commands.get(i).equals("4")) assertTrue(i > enter && i < exit);
         }
-        assertEquals(dev.writes, w);
+        assertFalse(dev.commands.contains("5000"));
+        assertFalse(dev.commands.contains("5001"));
+        assertFalse(dev.editMode);
+    }
+
+    @Test
+    public void readsAndWritesAutoTuneSettings() throws IOException {
+        AutoTuneConfig cfg = AutoTuneConfig.read(client);
+        assertEquals(0x6844, cfg.featureAddr);
+        assertEquals(0x690E, cfg.autoTuneAddr);
+        assertTrue(cfg.enabled());
+        assertTrue(cfg.requireRunTime());
+        assertFalse(cfg.requireTemperature());
+        assertEquals(600.0, cfg.runTimeSeconds(), 0);
+        assertEquals(10, cfg.maxEnrichment());
+        assertEquals(5, cfg.maxEnleanment());
+        assertEquals(15.0, cfg.maxTargetAfr(), 1e-9);
+        assertEquals(11.0, cfg.minTargetAfr(), 1e-9);
+
+        byte[] before = java.util.Arrays.copyOfRange(dev.fram, 0x690E, 0x690E + 46);
+        cfg.setEnabled(false);
+        cfg.setMaxEnleanment(8);
+        cfg.write(client);
+        // only the AutoTune bit and the enleanment byte changed on the device
+        assertEquals(0x30, dev.fram[0x6848]);
+        assertEquals((byte) -8, dev.fram[0x690E + 17]);
+        before[17] = (byte) -8;
+        assertArrayEquals(before, java.util.Arrays.copyOfRange(dev.fram, 0x690E, 0x690E + 46));
+        // configuration writes end with Clear errors then Update device, as in the capture
+        int last4 = dev.commands.lastIndexOf("4");
+        assertEquals("5001", dev.commands.get(last4 + 1));
+        assertEquals("5000", dev.commands.get(last4 + 2));
+        assertFalse(dev.commands.contains("5002"));
+
+        AutoTuneConfig again = AutoTuneConfig.read(client);
+        assertFalse(again.enabled());
+        assertEquals(8, again.maxEnleanment());
+    }
+
+    @Test
+    public void autoTuneWritesStayInsideTheEditedFields() throws IOException {
+        AutoTuneConfig cfg = AutoTuneConfig.read(client);
+        cfg.setRunTimeSeconds(120);
+        for (Object[] w : cfg.writes()) {
+            long a = (Long) w[0];
+            int n = ((byte[]) w[1]).length;
+            assertTrue(a >= 0x690E + 4 && a + n <= 0x690E + 18);
+        }
+        cfg.write(client);
+        assertEquals(120.0, AutoTuneConfig.read(client).runTimeSeconds(), 0);
     }
 
     @Test
@@ -142,7 +189,17 @@ public class DeviceMapIOTest {
     }
 
     @Test
-    public void liveSamplerUsesMeasuredSizes() throws IOException {
+    public void liveSamplerUsesAllChannelsWhenTheDeviceAnswersThem() throws IOException {
+        for (Channels.Def d : Channels.all()) dev.channelSize[d.id] = d.nominalSize;
+        dev.channelValue[0x1C] = 4100;
+        LiveSampler s = new LiveSampler();
+        s.probe(client, null);
+        assertEquals(Channels.all().size(), s.active().size());
+        assertEquals(4100, s.poll(client).raw[s.indexOf(Channels.RPM)]);
+    }
+
+    @Test
+    public void liveSamplerDropsChannelsTheDeviceLacks() throws IOException {
         dev.channelValue[0x1C] = 3250;
         dev.channelValue[0xC5] = 125;
         dev.channelValue[0x7E] = -350 & 0xffff;

@@ -220,13 +220,17 @@ public final class PcvClient {
     }
 
     /**
-     * Writes FRAM exactly the way the official software was observed to:
-     * one WRITE_FRAM (single report) followed by COMMIT_1 and COMMIT_2.
+     * Writes FRAM the way the PC5 driver does (BaseUsbDriver.WriteFram /
+     * BaseMainUsbDriver.WriteFramMemory): WRITE_FRAM requests, ACK = first reply
+     * byte 0, 1250 ms timeout, 3 attempts. Chunks are kept to one report, as in the
+     * capture. This sends no commit: callers wrap map writes in edit mode
+     * ({@link #enterEditMode}/{@link #exitEditMode}) and finish configuration
+     * writes with {@link #clearErrors} then {@link #updateDevice}.
      */
     public void writeFram(long addr, byte[] data) throws IOException {
         long a0 = addr & 0x7fffffffL;
         if (!writeAllowed(a0, data.length)) {
-            throw new IOException(String.format(Locale.US, "Write to %06X (+%d) is outside the map data area; refused", a0, data.length));
+            throw new IOException(String.format(Locale.US, "Write to %06X (+%d) is outside the allowed area; refused", a0, data.length));
         }
         int pos = 0;
         while (pos < data.length) {
@@ -235,50 +239,69 @@ public final class PcvClient {
             HidFrame.putU32(req, 0, (int) (a0 + pos));
             HidFrame.putU16(req, 4, n);
             System.arraycopy(data, pos, req, 6, n);
-            HidFrame.Message m = request(Cmd.WRITE_FRAM, req, 2000);
-            requireZeroStatus(m, "Write");
-            requireZeroStatus(request(Cmd.COMMIT_1, new byte[0], 2000), "Commit 1");
-            requireZeroStatus(request(Cmd.COMMIT_2, new byte[0], 2000), "Commit 2");
+            HidFrame.Message m = requestRetry(Cmd.WRITE_FRAM, req, 1250, 3);
+            if (m.payload.length < 1 || m.payload[0] != 0) {
+                throw new DeviceException(String.format(Locale.US, "Write %06X refused by the PCV (NAK %s)", a0 + pos, HidFrame.hex(m.payload)));
+            }
             pos += n;
         }
     }
 
-    private static void requireZeroStatus(HidFrame.Message m, String what) throws DeviceException {
-        if (m.payload.length < 1) throw new DeviceException(what + ": empty reply");
-        for (byte b : m.payload) {
-            if (b != 0) throw new DeviceException(what + " failed: " + HidFrame.hex(m.payload));
+    /** 0x5002. The driver sends this before writing map tables; success = 1-byte reply 0. */
+    public void enterEditMode() throws IOException {
+        HidFrame.Message m = requestRetry(Cmd.ENTER_EDIT_MODE, new byte[0], 500, 3);
+        if (m.payload.length != 1 || m.payload[0] != 0) throw new DeviceException("The PCV did not enter map edit mode (" + HidFrame.hex(m.payload) + ")");
+    }
+
+    /** 0x5003. Sent after writing map tables; success = 1-byte reply 0. */
+    public void exitEditMode() throws IOException {
+        HidFrame.Message m = requestRetry(Cmd.EXIT_EDIT_MODE, new byte[0], 500, 3);
+        if (m.payload.length != 1 || m.payload[0] != 0) throw new DeviceException("The PCV did not leave map edit mode (" + HidFrame.hex(m.payload) + ")");
+    }
+
+    /** 0x5001. Sent after configuration writes, before {@link #updateDevice}. Success = u32 0. */
+    public void clearErrors() throws IOException {
+        requireU32Zero(requestRetry(Cmd.CLEAR_ERRORS, new byte[0], 500, 3), "Clear errors");
+    }
+
+    /** 0x5000. The PCV reloads its configuration. Success = u32 0. */
+    public void updateDevice() throws IOException {
+        requireU32Zero(requestRetry(Cmd.UPDATE_DEVICE, new byte[0], 500, 3), "Update device");
+    }
+
+    private static void requireU32Zero(HidFrame.Message m, String what) throws DeviceException {
+        if (m.payload.length != 4 || HidFrame.getS32(m.payload, 0) != 0) {
+            throw new DeviceException(what + " failed: " + HidFrame.hex(m.payload));
         }
     }
 
     // -------------------------------------------------------------- channels
 
-    /** Measured value size for one channel, or -1 if the device does not report it. */
+    /** Reply length for one channel requested alone, or -1 if there is no answer. */
     public int probeChannel(int id) throws IOException {
         HidFrame.Message m;
         try {
-            m = request(Cmd.CHANNEL_STATUS, new byte[]{(byte) id}, 700);
+            m = request(Cmd.CHANNEL_STATUS, new byte[]{(byte) id}, 500);
         } catch (DeviceException e) {
             throw e;
         } catch (IOException e) {
             if (closed) throw e;
             return -1; // no answer: treat as not supported, don't stall the connection
         }
-        if (m.payload.length < 1 || m.payload[0] != 1) return -1;
-        int size = m.payload.length - 1;
-        return (size == 1 || size == 2 || size == 4) ? size : -1;
+        return m.payload.length;
     }
 
-    /** Requests the given channels; returns the value bytes (status stripped) or throws. */
+    /**
+     * Requests the given channels (BaseMainUsbDriver.GetChannelStatus): 500 ms
+     * timeout, reply = the values only, and its length must equal the sum of the sizes.
+     */
     public byte[] channelStatus(int[] ids, int expectedBytes) throws IOException {
         byte[] req = new byte[ids.length];
         for (int i = 0; i < ids.length; i++) req[i] = (byte) ids[i];
-        HidFrame.Message m = request(Cmd.CHANNEL_STATUS, req, 1000);
-        if (m.payload.length < 1 || m.payload[0] != 1) throw new DeviceException("Channel status refused");
-        if (m.payload.length - 1 != expectedBytes) {
-            throw new DeviceException("Channel reply length " + (m.payload.length - 1) + ", expected " + expectedBytes);
+        HidFrame.Message m = request(Cmd.CHANNEL_STATUS, req, 500);
+        if (m.payload.length != expectedBytes) {
+            throw new DeviceException("Channel reply length " + m.payload.length + ", expected " + expectedBytes);
         }
-        byte[] out = new byte[expectedBytes];
-        System.arraycopy(m.payload, 1, out, 0, expectedBytes);
-        return out;
+        return m.payload;
     }
 }

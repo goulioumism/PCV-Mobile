@@ -19,6 +19,7 @@ final class FakePcv implements PcvClient.Link {
     final byte[] flash = new byte[0x30000];
     final List<String> commands = new ArrayList<>();
     int writes;
+    boolean editMode;
     private final HidFrame.Assembler asm = new HidFrame.Assembler();
     PcvClient client;
     /** Channel sizes reported by this fake device (id -> size); 0 = not reported. */
@@ -39,9 +40,15 @@ final class FakePcv implements PcvClient.Link {
         byte[] ident = HidFrame.unhex("19 00 00 00 04 04 06 00 01 02 03 01 01 01 01 51 fe af 00 7f 00");
         System.arraycopy(ident, 0, flash, 0x7014, ident.length);
         flash[0x20014] = (byte) 0x98;
-        // FRAM address table, entry 7 -> config block
+        // FRAM address table: entry 0 -> Feature Address Table, entry 7 -> config block
         put32(fram, 0x6800, 0x44);
+        put32(fram, 0x6800 + 4, 0x6844);
         put32(fram, 0x6800 + 4 + 7 * 4, 0x6a3c);
+        // Feature Address Table and AutoTune settings exactly as the official software wrote them in the capture
+        byte[] feat = HidFrame.unhex("2c 00 00 00 70 00 00 00 70 68 00 00 79 68 00 00 9c 68 00 00 ae 68 00 00 db 68 00 00 04 69 00 00 0e 69 00 00 00 00 00 00 00 00 00 00");
+        System.arraycopy(feat, 0, fram, 0x6844, feat.length);
+        byte[] at = HidFrame.unhex("2e 00 00 00 01 00 00 00 14 14 c0 27 09 00 00 00 0a fb 96 6e a0 73 00 00 00 00 00 00 01 10 02 19 01 10 02 19 00 00 00 00 00 00 00 01 fa 00");
+        System.arraycopy(at, 0, fram, 0x690E, at.length);
         byte[] cfg = HidFrame.unhex("0f 00 00 00 01 be 05 00 c8 00 0f 00 c8 00 00");
         System.arraycopy(cfg, 0, fram, 0x6a3c, cfg.length);
         // axes
@@ -106,21 +113,29 @@ final class FakePcv implements PcvClient.Link {
                 int a = HidFrame.getS32(p, 0), n = HidFrame.getU16(p, 4);
                 if (p.length != n + 6) throw new AssertionError("bad write length");
                 if (n + 6 > HidFrame.FIRST_PAYLOAD) throw new AssertionError("write does not fit one report");
+                if (a < 0x6000 && !editMode) throw new AssertionError("map data written outside edit mode");
+                if (a >= 0x6800 && editMode) throw new AssertionError("configuration written in map edit mode");
                 System.arraycopy(p, 6, fram, a, n);
                 writes++;
                 return new byte[4];
             }
-            case Cmd.COMMIT_1:
-            case Cmd.COMMIT_2:
+            case Cmd.ENTER_EDIT_MODE:
+                editMode = true;
+                return new byte[1];
+            case Cmd.EXIT_EDIT_MODE:
+                editMode = false;
+                return new byte[1];
+            case Cmd.CLEAR_ERRORS:
+            case Cmd.UPDATE_DEVICE:
                 return new byte[4];
             case Cmd.FIRMWARE_INFO:
                 return HidFrame.unhex("05 08 01 00 00 00 00 00");
             case Cmd.CHANNEL_STATUS: {
-                int total = 1;
+                // values only, no status byte; channels this device lacks add nothing
+                int total = 0;
                 for (byte id : p) total += channelSize[id & 0xff];
                 byte[] r = new byte[total];
-                r[0] = 1;
-                int o = 1;
+                int o = 0;
                 for (byte id : p) {
                     int s = channelSize[id & 0xff];
                     long v = channelValue[id & 0xff];
