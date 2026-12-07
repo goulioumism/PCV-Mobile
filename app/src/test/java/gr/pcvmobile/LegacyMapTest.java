@@ -8,6 +8,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LegacyMapTest {
+    @Test public void deviceInformationRequestMatchesLegacyCapture() {
+        byte[] expected = new byte[64];
+        byte[] header = {1, 2, 3, 4, (byte)0xea, 0, 4, 0};
+        System.arraycopy(header, 0, expected, 0, header.length);
+        assertArrayEquals(expected, FeatureRead.deviceInfoRequest(0x04030201));
+    }
+
     private static ByteBuffer littleEndian(byte[] bytes) {
         return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
     }

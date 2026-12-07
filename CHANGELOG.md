@@ -2,7 +2,8 @@
 
 Develop and release from `main`. Record user-visible changes under the relevant version.
 
-## Unreleased
+## 0.18
+- Corrected the device-information request length using a USB capture from firmware 1.8.5. Both captured Get Map sessions matched all seven PVM tables.
 - Added reproducible map capture and editing regression tests to the Android build.
 
 ## 0.17
