@@ -1,9 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#00B8D4</item>
-        <item name="android:colorPrimary">#0B0F12</item>
-        <item name="android:colorPrimaryDark">#0B0F12</item>
-        <item name="android:windowBackground">#0B0F12</item>
+        <item name="android:colorAccent">#2DD4BF</item>
+        <item name="android:colorPrimary">#0B0E13</item>
+        <item name="android:colorPrimaryDark">#0B0E13</item>
+        <item name="android:windowBackground">#0B0E13</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:alertDialogTheme">@style/AppDialog</item>
+    </style>
+
+    <style name="AppDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#2DD4BF</item>
+        <item name="android:colorBackground">#141922</item>
+        <item name="android:textColorPrimary">#E8EDF4</item>
+        <item name="android:textColorSecondary">#8A96A8</item>
     </style>
 </resources>

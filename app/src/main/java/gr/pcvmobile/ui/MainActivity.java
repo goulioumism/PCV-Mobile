@@ -7,7 +7,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.net.Uri;
@@ -16,19 +16,20 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -61,12 +62,12 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import static gr.pcvmobile.ui.Ui.Style;
+
 public final class MainActivity extends Activity {
 
     private static final String ACTION_USB_PERMISSION = "gr.pcvmobile.USB_PERMISSION";
     private static final int REQ_OPEN_PVM = 1, REQ_SAVE_PVM = 2, REQ_EXPORT_LOG = 3, REQ_EXPORT_CSV = 4, REQ_EXPORT_FRAM = 5;
-
-    private static final int BG = 0xFF0B0F12, PANEL = 0xFF151B20, ACCENT = 0xFF00B8D4, TEXT = 0xFFECEFF1, DIM = 0xFF90A4AE, WARN = 0xFFFFB300, BAD = 0xFFFF5252, GOOD = 0xFF69F0AE;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -88,26 +89,41 @@ public final class MainActivity extends Activity {
     // map
     private PcvMap map;
     private PcvMap deviceMap;
+    private int tableIdx = -1;
     /** Each undo step = list of (block, previous bytes). */
     private final Deque<List<Object[]>> undo = new ArrayDeque<>();
     private byte[] pendingFramDump;
 
     // ui
+    private LinearLayout header, nav;
     private TextView status;
+    private View statusDot;
     private Button connectBtn;
-    private final List<Button> tabButtons = new ArrayList<>();
+    private final List<View[]> navItems = new ArrayList<>();
     private final List<View> panes = new ArrayList<>();
     private int currentTab;
-    private LinearLayout liveBig, liveList;
+    // live pane
+    private GaugeView rpmGauge, afrGauge;
+    private TextView tpsValue;
+    private View tpsFill;
+    private LinearLayout liveTiles;
     private Button liveBtn, recordBtn;
-    private Spinner tableSpinner;
-    private TextView mapInfo, selInfo;
+    // map pane
+    private LinearLayout tableChips;
+    private final List<Button> chipButtons = new ArrayList<>();
+    private final List<Integer> chipTables = new ArrayList<>();
+    private TextView mapSource, mapTitle, mapInfo, selInfo;
+    private LinearLayout tableCard;
     private TableView tableView;
-    private TextView deviceText;
+    // device pane
+    private LinearLayout deviceRows;
+    private TextView deviceHint;
+    // log pane
     private TextView logText;
     private final StringBuilder logBuf = new StringBuilder();
     private boolean traceIo;
     private AlertDialog busyDialog;
+    private TextView busyMsg;
 
     // ------------------------------------------------------------ lifecycle
 
@@ -154,7 +170,7 @@ public final class MainActivity extends Activity {
             UsbDevice d = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
             if (ACTION_USB_PERMISSION.equals(i.getAction())) {
                 if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null) connect(d);
-                else setStatus("USB permission denied", BAD);
+                else setStatus("USB permission denied", Ui.RED);
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction())) {
                 if (UsbHidLink.isPcv(d)) disconnect("PCV unplugged");
             }
@@ -166,34 +182,9 @@ public final class MainActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackgroundColor(Ui.BG);
 
-        LinearLayout top = row();
-        top.setPadding(dp(12), dp(10), dp(8), dp(6));
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        TextView title = label("PCV Mobile", 20, TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        status = label("Not connected", 13, DIM);
-        titles.addView(title);
-        titles.addView(status);
-        top.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        connectBtn = button("Connect", v -> {
-            if (client == null) findAndConnect();
-            else disconnect("Disconnected");
-        });
-        top.addView(connectBtn);
-        root.addView(top);
-
-        LinearLayout tabs = row();
-        String[] names = {"Live", "Map", "Device", "Log"};
-        for (int i = 0; i < names.length; i++) {
-            final int idx = i;
-            Button t = button(names[i], v -> showTab(idx));
-            tabButtons.add(t);
-            tabs.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        }
-        root.addView(tabs);
+        root.addView(buildHeader());
 
         FrameLayout content = new FrameLayout(this);
         panes.add(buildLivePane());
@@ -202,136 +193,341 @@ public final class MainActivity extends Activity {
         panes.add(buildLogPane());
         for (View p : panes) content.addView(p, new FrameLayout.LayoutParams(-1, -1));
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        root.addView(buildNav());
         setContentView(root);
+        applyEdgeToEdge(root);
         showTab(0);
+    }
+
+    /**
+     * Android 15 draws apps under the status and navigation bars. Draw the
+     * background there on every version, and push the header and the bottom
+     * navigation clear of the system bars and any display cutout.
+     */
+    private void applyEdgeToEdge(View root) {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+        } else {
+            root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        root.setOnApplyWindowInsetsListener((v, in) -> {
+            int l, t, r, b;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                l = i.left;
+                t = i.top;
+                r = i.right;
+                b = i.bottom;
+            } else {
+                l = in.getSystemWindowInsetLeft();
+                t = in.getSystemWindowInsetTop();
+                r = in.getSystemWindowInsetRight();
+                b = in.getSystemWindowInsetBottom();
+            }
+            v.setPadding(l, 0, r, 0);
+            header.setPadding(dp(18), t + dp(12), dp(14), dp(10));
+            nav.setPadding(dp(8), dp(8), dp(8), b + dp(8));
+            return in;
+        });
+        root.requestApplyInsets();
+    }
+
+    private View buildHeader() {
+        header = Ui.row(this);
+        header.setPadding(dp(18), dp(12), dp(14), dp(10));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Ui.text(this, "PCV Mobile", 22, Ui.TEXT);
+        title.setTypeface(Ui.CONDENSED);
+        titles.addView(title);
+        LinearLayout st = Ui.row(this);
+        statusDot = new View(this);
+        statusDot.setBackground(dot(Ui.MUTED));
+        st.addView(statusDot, Ui.margins(this, dp(8), dp(8), 0, 0, 1, 8, 0));
+        status = Ui.text(this, "Not connected", 13, Ui.MUTED);
+        status.setSingleLine(true);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        st.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        titles.addView(st);
+        header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        connectBtn = Ui.button(this, "Connect", Style.PRIMARY, v -> {
+            if (client == null) findAndConnect();
+            else disconnect("Disconnected");
+        });
+        header.addView(connectBtn, Ui.margins(this, -2, -2, 0, 10, 0, 0, 0));
+        return header;
+    }
+
+    private View buildNav() {
+        nav = Ui.row(this);
+        nav.setBackgroundColor(Ui.SURFACE);
+        String[] names = {"Live", "Map", "Device", "Log"};
+        String[] glyphs = {"◉", "▦", "◈", "☰"};
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            item.setOnClickListener(v -> showTab(idx));
+            item.setBackground(Ui.ripple(null, 0x22FFFFFF, dp(16)));
+            TextView pill = Ui.text(this, glyphs[i], 17, Ui.MUTED);
+            pill.setGravity(Gravity.CENTER);
+            item.addView(pill, new LinearLayout.LayoutParams(dp(60), dp(30)));
+            TextView lbl = Ui.text(this, names[i], 12, Ui.MUTED);
+            lbl.setTypeface(Ui.MEDIUM);
+            lbl.setGravity(Gravity.CENTER);
+            item.addView(lbl, Ui.margins(this, -2, -2, 0, 0, 3, 0, 0));
+            nav.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+            navItems.add(new View[]{pill, lbl});
+        }
+        return nav;
     }
 
     private void showTab(int idx) {
         currentTab = idx;
         for (int i = 0; i < panes.size(); i++) {
-            panes.get(i).setVisibility(i == idx ? View.VISIBLE : View.GONE);
-            tabButtons.get(i).setTextColor(i == idx ? ACCENT : DIM);
+            boolean on = i == idx;
+            panes.get(i).setVisibility(on ? View.VISIBLE : View.GONE);
+            TextView pill = (TextView) navItems.get(i)[0];
+            TextView lbl = (TextView) navItems.get(i)[1];
+            pill.setBackground(on ? Ui.shape(Ui.ACCENT_SOFT, dp(15), 0, 0) : null);
+            pill.setTextColor(on ? Ui.ACCENT : Ui.MUTED);
+            lbl.setTextColor(on ? Ui.TEXT : Ui.MUTED);
         }
         if (idx == 3) refreshLog();
     }
 
+    /** Vertical scrolling page with standard padding. Returns the inner column. */
+    private LinearLayout page(List<View> out) {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setClipToPadding(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(4), dp(16), dp(20));
+        sv.addView(col);
+        out.add(sv);
+        return col;
+    }
+
     private View buildLivePane() {
-        LinearLayout p = new LinearLayout(this);
-        p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(dp(8), dp(4), dp(8), dp(4));
-        LinearLayout bar = row();
-        liveBtn = button("Start live", v -> {
+        List<View> holder = new ArrayList<>();
+        LinearLayout p = page(holder);
+
+        LinearLayout bar = Ui.row(this);
+        liveBtn = Ui.button(this, "Start live", Style.PRIMARY, v -> {
             if (liveRunning) stopLive();
             else startLive();
         });
-        recordBtn = button("Record", v -> toggleRecord());
+        recordBtn = Ui.button(this, "● Record", Style.TONAL, v -> toggleRecord());
         bar.addView(liveBtn);
-        bar.addView(recordBtn);
-        bar.addView(button("Export CSV", v -> exportCsv()));
-        p.addView(bar);
-        TextView warn = label("Read live data with the bike stationary or let a passenger watch. Never operate the phone while riding.", 12, WARN);
-        warn.setPadding(0, dp(4), 0, dp(6));
-        p.addView(warn);
-        ScrollView sv = new ScrollView(this);
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        liveBig = new LinearLayout(this);
-        liveBig.setOrientation(LinearLayout.VERTICAL);
-        liveList = new LinearLayout(this);
-        liveList.setOrientation(LinearLayout.VERTICAL);
-        inner.addView(liveBig);
-        inner.addView(liveList);
-        sv.addView(inner);
-        p.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        bar.addView(recordBtn, Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        bar.addView(Ui.button(this, "Export CSV", Style.OUTLINE, v -> exportCsv()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        p.addView(hscroll(bar));
+
+        LinearLayout gauges = Ui.row(this);
+        LinearLayout rc = Ui.card(this);
+        rc.setPadding(dp(6), dp(8), dp(6), dp(4));
+        rpmGauge = new GaugeView(this, "Engine", "rpm", 0, 12000, 0);
+        rpmGauge.setRedZone(10500);
+        rc.addView(rpmGauge);
+        LinearLayout ac = Ui.card(this);
+        ac.setPadding(dp(6), dp(8), dp(6), dp(4));
+        afrGauge = new GaugeView(this, "AFR", "air : fuel", 10, 18, 1);
+        afrGauge.setColour(Ui.BLUE);
+        ac.addView(afrGauge);
+        gauges.addView(rc, Ui.margins(this, 0, -2, 1, 0, 12, 6, 0));
+        gauges.addView(ac, Ui.margins(this, 0, -2, 1, 6, 12, 0, 0));
+        p.addView(gauges);
+
+        LinearLayout tc = Ui.card(this);
+        LinearLayout th = Ui.row(this);
+        th.addView(Ui.caption(this, "Throttle"), new LinearLayout.LayoutParams(0, -2, 1));
+        tpsValue = Ui.text(this, "–", 15, Ui.TEXT);
+        tpsValue.setTypeface(Ui.MEDIUM);
+        th.addView(tpsValue);
+        tc.addView(th);
+        FrameLayout track = new FrameLayout(this);
+        track.setBackground(Ui.shape(Ui.SURFACE2, dp(5), 0, 0));
+        tpsFill = new View(this);
+        tpsFill.setBackground(Ui.shape(Ui.ACCENT, dp(5), 0, 0));
+        track.addView(tpsFill, new FrameLayout.LayoutParams(0, -1));
+        tc.addView(track, Ui.margins(this, -1, dp(10), 0, 0, 10, 0, 2));
+        p.addView(tc, Ui.margins(this, -1, -2, 0, 0, 12, 0, 0));
+
+        TextView sec = Ui.caption(this, "All channels");
+        p.addView(sec, Ui.margins(this, -2, -2, 0, 4, 20, 0, 4));
+        liveTiles = new LinearLayout(this);
+        liveTiles.setOrientation(LinearLayout.VERTICAL);
+        p.addView(liveTiles);
+
+        LinearLayout warn = new LinearLayout(this);
+        warn.setOrientation(LinearLayout.VERTICAL);
+        warn.setBackground(Ui.shape(Ui.AMBER_SOFT, dp(14), 0, 0));
+        warn.setPadding(dp(14), dp(12), dp(14), dp(12));
+        TextView wt = Ui.text(this, "Watch live data with the bike stationary or let a passenger hold the phone. Never operate the phone while riding.", 13, Ui.AMBER);
+        warn.addView(wt);
+        p.addView(warn, Ui.margins(this, -1, -2, 0, 0, 16, 0, 0));
+
         rebuildLiveViews();
-        return p;
+        return holder.get(0);
     }
 
     private View buildMapPane() {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(dp(4), 0, dp(4), 0);
-        p.addView(hscroll(
-                button("Read PCV", v -> readMapFromDevice()),
-                button("Open .pvm", v -> openPvm()),
-                button("Save .pvm", v -> savePvm()),
-                button("Send to PCV", v -> sendMapToDevice()),
-                button("Notes", v -> editNotes())));
-        LinearLayout sel = row();
-        tableSpinner = new Spinner(this);
-        tableSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) { selectTable(pos); }
 
-            @Override
-            public void onNothingSelected(AdapterView<?> a) {}
-        });
-        sel.addView(tableSpinner, new LinearLayout.LayoutParams(0, -2, 1));
-        p.addView(sel);
-        mapInfo = label("No map loaded. Read it from the PCV or open a .pvm file.", 12, DIM);
-        p.addView(mapInfo);
-        selInfo = label("", 12, TEXT);
-        p.addView(selInfo);
+        LinearLayout actions = Ui.row(this);
+        actions.setPadding(dp(16), dp(4), dp(16), dp(4));
+        actions.addView(Ui.button(this, "Read PCV", Style.PRIMARY, v -> readMapFromDevice()));
+        actions.addView(Ui.button(this, "Open", Style.TONAL, v -> openPvm()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "Save", Style.TONAL, v -> savePvm()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "Send to PCV", Style.WARN, v -> sendMapToDevice()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "Notes", Style.OUTLINE, v -> editNotes()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        HorizontalScrollView hs = hscroll(actions);
+        p.addView(hs);
+
         ScrollView sv = new ScrollView(this);
+        sv.setClipToPadding(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(8), dp(16), dp(16));
+        sv.addView(col);
+
+        LinearLayout info = Ui.card(this);
+        mapSource = Ui.caption(this, "No map loaded");
+        info.addView(mapSource);
+        mapTitle = Ui.text(this, "Read the map from the PCV or open a .pvm file", 18, Ui.TEXT);
+        mapTitle.setTypeface(Ui.MEDIUM);
+        info.addView(mapTitle, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+        mapInfo = Ui.text(this, "Tables appear here. Tap a cell to select it, long-press and drag to select a block.", 13, Ui.MUTED);
+        info.addView(mapInfo, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+        tableChips = Ui.row(this);
+        HorizontalScrollView chipScroll = hscroll(tableChips);
+        info.addView(chipScroll, Ui.margins(this, -1, -2, 0, 0, 10, 0, 0));
+        col.addView(info);
+
+        selInfo = Ui.text(this, "", 13, Ui.TEXT);
+        selInfo.setTypeface(Ui.MEDIUM);
+        col.addView(selInfo, Ui.margins(this, -2, -2, 0, 4, 14, 4, 8));
+
+        tableCard = Ui.card(this);
+        tableCard.setPadding(dp(6), dp(8), dp(8), dp(8));
         tableView = new TableView(this);
         tableView.setListener(this::updateSelInfo);
-        sv.addView(tableView);
+        tableCard.addView(tableView);
+        tableCard.setVisibility(View.GONE);
+        col.addView(tableCard);
+
         p.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
-        p.addView(hscroll(
-                button("−5", v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), -5 * t.step()))),
-                button("−1", v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), -t.step()))),
-                button("+1", v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), t.step()))),
-                button("+5", v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), 5 * t.step()))),
-                button("Set…", v -> askNumber("Set selected cells to", n -> edit(t -> MapOps.set(t, s0(), s1(), s2(), s3(), n)))),
-                button("±%…", v -> askNumber("Change selected cells by percent of their value", n -> edit(t -> MapOps.scale(t, s0(), s1(), s2(), s3(), n)))),
-                button("Smooth", v -> edit(t -> MapOps.interpolate(t, s0(), s1(), s2(), s3()))),
-                button("All", v -> tableView.selectAll()),
-                button("Undo", v -> undo()),
-                button("Copy to…", v -> copyTableTo()),
-                button("Accept trims", v -> acceptTrims()),
-                button("Reset trims", v -> resetTrims())));
+
+        LinearLayout edits = Ui.row(this);
+        edits.setPadding(dp(12), dp(8), dp(12), dp(8));
+        addChips(edits,
+                Ui.button(this, "−5", Style.CHIP, v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), -5 * t.step()))),
+                Ui.button(this, "−1", Style.CHIP, v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), -t.step()))),
+                Ui.button(this, "+1", Style.CHIP, v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), t.step()))),
+                Ui.button(this, "+5", Style.CHIP, v -> edit(t -> MapOps.add(t, s0(), s1(), s2(), s3(), 5 * t.step()))),
+                Ui.button(this, "Set…", Style.CHIP, v -> askNumber("Set selected cells to", n -> edit(t -> MapOps.set(t, s0(), s1(), s2(), s3(), n)))),
+                Ui.button(this, "± %…", Style.CHIP, v -> askNumber("Change selected cells by percent of their value", n -> edit(t -> MapOps.scale(t, s0(), s1(), s2(), s3(), n)))),
+                Ui.button(this, "Smooth", Style.CHIP, v -> edit(t -> MapOps.interpolate(t, s0(), s1(), s2(), s3()))),
+                Ui.button(this, "Select all", Style.CHIP, v -> tableView.selectAll()),
+                Ui.button(this, "↶ Undo", Style.CHIP, v -> undo()),
+                Ui.button(this, "Copy to…", Style.CHIP, v -> copyTableTo()),
+                Ui.button(this, "Accept trims", Style.CHIP, v -> acceptTrims()),
+                Ui.button(this, "Reset trims", Style.CHIP, v -> resetTrims()));
+        HorizontalScrollView eh = hscroll(edits);
+        eh.setBackgroundColor(Ui.SURFACE);
+        View line = new View(this);
+        line.setBackgroundColor(Ui.OUTLINE);
+        p.addView(line, new LinearLayout.LayoutParams(-1, 1));
+        p.addView(eh);
         return p;
     }
 
     private View buildDevicePane() {
-        LinearLayout p = new LinearLayout(this);
-        p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(dp(8), dp(4), dp(8), dp(4));
-        p.addView(hscroll(
-                button("Refresh info", v -> refreshDeviceInfo()),
-                button("Probe channels", v -> probeChannels()),
-                button("Full FRAM backup", v -> framBackup()),
-                button("Backups folder", v -> showBackups())));
-        ScrollView sv = new ScrollView(this);
-        deviceText = label("Connect the PCV with a USB OTG cable, ignition on, engine off.", 14, TEXT);
-        deviceText.setTypeface(Typeface.MONOSPACE);
-        deviceText.setTextIsSelectable(true);
-        sv.addView(deviceText);
-        p.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
-        return p;
+        List<View> holder = new ArrayList<>();
+        LinearLayout p = page(holder);
+        LinearLayout actions = Ui.row(this);
+        actions.addView(Ui.button(this, "Refresh", Style.PRIMARY, v -> refreshDeviceInfo()));
+        actions.addView(Ui.button(this, "Probe channels", Style.TONAL, v -> probeChannels()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "FRAM backup", Style.TONAL, v -> framBackup()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "Backups", Style.OUTLINE, v -> showBackups()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        p.addView(hscroll(actions));
+
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.caption(this, "Power Commander V"));
+        deviceHint = Ui.text(this, "Connect the PCV with a USB OTG cable, ignition on, engine off.", 14, Ui.MUTED);
+        card.addView(deviceHint, Ui.margins(this, -2, -2, 0, 0, 6, 0, 0));
+        deviceRows = new LinearLayout(this);
+        deviceRows.setOrientation(LinearLayout.VERTICAL);
+        card.addView(deviceRows);
+        p.addView(card, Ui.margins(this, -1, -2, 0, 0, 12, 0, 0));
+
+        LinearLayout safe = Ui.card(this);
+        safe.addView(Ui.caption(this, "Safety"));
+        safe.addView(Ui.text(this, "• Only fuel, target AFR and AutoTune tables are ever written.\n"
+                + "• A backup of the PCV map is saved before every write, and every write is read back and verified.\n"
+                + "• Writing is refused while the engine is running.", 13, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 6, 0, 0));
+        p.addView(safe, Ui.margins(this, -1, -2, 0, 0, 12, 0, 0));
+        return holder.get(0);
+    }
+
+    private void showDeviceRows(String heading, List<String[]> rows) {
+        deviceRows.removeAllViews();
+        deviceHint.setText(heading);
+        deviceHint.setVisibility(heading.isEmpty() ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < rows.size(); i++) {
+            String[] kv = rows.get(i);
+            if (i > 0 || !heading.isEmpty()) {
+                View div = new View(this);
+                div.setBackgroundColor(Ui.OUTLINE);
+                deviceRows.addView(div, Ui.margins(this, -1, 1, 0, 0, 8, 0, 0));
+            }
+            LinearLayout r = Ui.row(this);
+            r.setPadding(0, dp(8), 0, 0);
+            TextView k = Ui.text(this, kv[0], 14, Ui.MUTED);
+            TextView v = Ui.text(this, kv[1], 14, Ui.TEXT);
+            v.setTypeface(Ui.MEDIUM);
+            v.setGravity(Gravity.END);
+            v.setTextIsSelectable(true);
+            r.addView(k, new LinearLayout.LayoutParams(0, -2, 1));
+            r.addView(v, new LinearLayout.LayoutParams(0, -2, 1.4f));
+            deviceRows.addView(r);
+        }
     }
 
     private View buildLogPane() {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(dp(8), dp(4), dp(8), dp(4));
-        p.addView(hscroll(
-                button("Export log", v -> exportLog()),
-                button("Clear", v -> {
-                    synchronized (logBuf) { logBuf.setLength(0); }
-                    refreshLog();
-                }),
-                button("USB trace: off", v -> {
-                    traceIo = !traceIo;
-                    ((Button) v).setText(traceIo ? "USB trace: on" : "USB trace: off");
-                    if (client != null) client.setTraceIo(traceIo);
-                })));
+        LinearLayout actions = Ui.row(this);
+        actions.setPadding(dp(16), dp(4), dp(16), dp(4));
+        actions.addView(Ui.button(this, "Export log", Style.PRIMARY, v -> exportLog()));
+        actions.addView(Ui.button(this, "Clear", Style.TONAL, v -> {
+            synchronized (logBuf) { logBuf.setLength(0); }
+            refreshLog();
+        }), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "USB trace", Style.CHIP, v -> {
+            traceIo = !traceIo;
+            Ui.styleButton((Button) v, traceIo ? Style.CHIP_ON : Style.CHIP);
+            if (client != null) client.setTraceIo(traceIo);
+        }), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        p.addView(hscroll(actions));
+
+        LinearLayout card = Ui.card(this);
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
         ScrollView sv = new ScrollView(this);
-        logText = label("", 11, TEXT);
-        logText.setTypeface(Typeface.MONOSPACE);
+        logText = Ui.text(this, "", 11, 0xFFC9D3E0);
+        logText.setTypeface(Ui.MONO);
         logText.setTextIsSelectable(true);
+        logText.setLineSpacing(0, 1.15f);
         sv.addView(logText);
-        p.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        card.addView(sv, new LinearLayout.LayoutParams(-1, -1));
+        p.addView(card, Ui.margins(this, -1, 0, 1, 16, 8, 16, 16));
         return p;
     }
 
@@ -346,16 +542,16 @@ public final class MainActivity extends Activity {
                 Intent i = new Intent(ACTION_USB_PERMISSION).setPackage(getPackageName());
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                 usb.requestPermission(d, PendingIntent.getBroadcast(this, 0, i, flags));
-                setStatus("Waiting for USB permission…", WARN);
+                setStatus("Waiting for USB permission…", Ui.AMBER);
             }
             return;
         }
-        setStatus("No PCV found (USB 10B6:0502). Check the OTG cable.", BAD);
+        setStatus("No PCV found. Check the OTG cable.", Ui.RED);
     }
 
     private void connect(UsbDevice d) {
         if (client != null) return;
-        setStatus("Connecting…", WARN);
+        setStatus("Connecting…", Ui.AMBER);
         io.execute(() -> {
             try {
                 final UsbHidLink[] holder = new UsbHidLink[1];
@@ -375,13 +571,14 @@ public final class MainActivity extends Activity {
                 link = holder[0];
                 client = c;
                 log("USB link open");
-                String info = readDeviceInfo(c);
+                List<String[]> info = readDeviceInfo(c);
                 sampler.probe(c, this::log);
                 main.post(() -> {
                     rebuildLiveViews();
                     connectBtn.setText("Disconnect");
-                    setStatus("Connected · " + deviceSummary, GOOD);
-                    deviceText.setText(info);
+                    Ui.styleButton(connectBtn, Style.OUTLINE);
+                    setStatus("Connected · " + deviceSummary, Ui.GREEN);
+                    showDeviceRows("", info);
                 });
             } catch (Exception e) {
                 log("Connect failed: " + e.getMessage());
@@ -400,8 +597,11 @@ public final class MainActivity extends Activity {
         if (l != null) {
             new Thread(l::close).start();
         }
-        if (connectBtn != null) connectBtn.setText("Connect");
-        setStatus(why, why.startsWith("Connect failed") || why.contains("unplugged") ? BAD : DIM);
+        if (connectBtn != null) {
+            connectBtn.setText("Connect");
+            Ui.styleButton(connectBtn, Style.PRIMARY);
+        }
+        setStatus(why, why.startsWith("Connect failed") || why.contains("unplugged") ? Ui.RED : Ui.MUTED);
         log(why);
     }
 
@@ -411,47 +611,47 @@ public final class MainActivity extends Activity {
         return c;
     }
 
-    private String readDeviceInfo(PcvClient c) {
-        StringBuilder s = new StringBuilder();
+    private List<String[]> readDeviceInfo(PcvClient c) {
+        List<String[]> s = new ArrayList<>();
         String fw = "?";
         try {
             PcvClient.FirmwareInfo f = c.firmware();
             fw = f.versionString();
-            s.append("Firmware      ").append(fw).append('\n');
-            if (f.compatibility >= 0) s.append("Compatibility ").append(f.compatibility).append('\n');
+            s.add(new String[]{"Firmware", fw});
+            if (f.compatibility >= 0) s.add(new String[]{"Compatibility", String.valueOf(f.compatibility)});
         } catch (IOException e) {
-            s.append("Firmware      (").append(e.getMessage()).append(")\n");
+            s.add(new String[]{"Firmware", "(" + e.getMessage() + ")"});
         }
         try {
             byte[] sn = c.readFlash(0x6110, 16);
-            s.append("Serial        ").append(ascii(sn)).append('\n');
+            s.add(new String[]{"Serial", ascii(sn)});
         } catch (IOException e) {
-            s.append("Serial        (").append(e.getMessage()).append(")\n");
+            s.add(new String[]{"Serial", "(" + e.getMessage() + ")"});
         }
         try {
             byte[] id = c.readFlash(0x20000, 22);
-            s.append("Map part no.  ").append(ascii(java.util.Arrays.copyOfRange(id, 4, 20))).append('\n');
+            s.add(new String[]{"Map part no.", ascii(java.util.Arrays.copyOfRange(id, 4, 20))});
         } catch (IOException e) {
-            s.append("Map part no.  (").append(e.getMessage()).append(")\n");
+            s.add(new String[]{"Map part no.", "(" + e.getMessage() + ")"});
         }
         try {
             long[] bi = c.bootInfo();
-            s.append("Boot info    ");
-            for (long w : bi) s.append(String.format(Locale.US, " %X", w));
-            s.append('\n');
+            StringBuilder b = new StringBuilder();
+            for (long w : bi) b.append(String.format(Locale.US, "%X ", w));
+            s.add(new String[]{"Boot info", b.toString().trim()});
         } catch (IOException e) {
-            s.append("Boot info     (").append(e.getMessage()).append(")\n");
+            s.add(new String[]{"Boot info", "(" + e.getMessage() + ")"});
         }
         deviceSummary = "firmware " + fw;
-        return s.toString();
+        return s;
     }
 
     private void refreshDeviceInfo() {
         PcvClient c = requireClient();
         if (c == null) return;
         io.execute(() -> {
-            String info = readDeviceInfo(c);
-            main.post(() -> deviceText.setText(info));
+            List<String[]> info = readDeviceInfo(c);
+            main.post(() -> showDeviceRows("", info));
         });
     }
 
@@ -463,12 +663,13 @@ public final class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 sampler.probe(c, this::log);
-                StringBuilder s = new StringBuilder("Live channels reported by this PCV:\n");
+                List<String[]> rows = new ArrayList<>();
                 for (LiveSampler.Active a : sampler.active()) {
-                    s.append(String.format(Locale.US, "  %02X %-18s %d byte%s\n", a.def.id, a.def.name, a.size, a.size == 1 ? "" : "s"));
+                    rows.add(new String[]{String.format(Locale.US, "%02X  %s", a.def.id, a.def.label),
+                            a.size + " byte" + (a.size == 1 ? "" : "s")});
                 }
                 main.post(() -> {
-                    deviceText.setText(s.toString());
+                    showDeviceRows("Live channels reported by this PCV", rows);
                     rebuildLiveViews();
                     if (was) startLive();
                 });
@@ -480,57 +681,65 @@ public final class MainActivity extends Activity {
 
     // ------------------------------------------------------------ live
 
-    private final List<TextView[]> liveViews = new ArrayList<>();
+    /** (value view, channel index) for every tile. */
+    private final List<Object[]> liveViews = new ArrayList<>();
 
     private void rebuildLiveViews() {
-        if (liveBig == null) return;
-        liveBig.removeAllViews();
-        liveList.removeAllViews();
+        if (liveTiles == null) return;
+        liveTiles.removeAllViews();
         liveViews.clear();
+        rpmGauge.setValue(Double.NaN, null);
+        afrGauge.setValue(Double.NaN, null);
+        afrGauge.setTarget(Double.NaN);
+        tpsValue.setText("–");
+        setTpsFill(0);
         List<LiveSampler.Active> act = sampler.active();
         if (act.isEmpty()) {
-            liveBig.addView(label("Connect to see live data.", 14, DIM));
+            TextView t = Ui.text(this, "Connect the PCV and press Start live to see every channel the unit reports.", 14, Ui.MUTED);
+            t.setPadding(dp(4), dp(4), dp(4), dp(4));
+            liveTiles.addView(t);
             return;
         }
-        int[] big = {Channels.RPM, Channels.TPS, Channels.AFR1, Channels.TARGET_AFR1, Channels.TRIM1};
-        LinearLayout r1 = row();
-        for (int id : big) {
-            int idx = sampler.indexOf(id);
-            if (idx < 0) continue;
-            LinearLayout cell = new LinearLayout(this);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setBackgroundColor(PANEL);
-            cell.setPadding(dp(6), dp(6), dp(6), dp(6));
-            TextView name = label(act.get(idx).def.label, 11, DIM);
-            TextView val = label("–", 26, TEXT);
-            val.setTypeface(Typeface.DEFAULT_BOLD);
-            cell.addView(name);
-            cell.addView(val);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
-            r1.addView(cell, lp);
-            liveViews.add(new TextView[]{val, null, tvTag(idx)});
-        }
-        liveBig.addView(r1);
+        LinearLayout r = null;
+        int n = 0;
         for (int i = 0; i < act.size(); i++) {
             LiveSampler.Active a = act.get(i);
-            LinearLayout r = row();
-            r.setPadding(dp(4), dp(3), dp(4), dp(3));
-            TextView name = label(a.def.label, 14, DIM);
-            TextView val = label("–", 14, TEXT);
-            val.setTypeface(Typeface.MONOSPACE);
-            val.setGravity(Gravity.END);
-            r.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            r.addView(val, new LinearLayout.LayoutParams(0, -2, 1));
-            liveList.addView(r);
-            liveViews.add(new TextView[]{val, null, tvTag(i)});
+            if (a.def.id == Channels.RPM || a.def.id == Channels.TPS) continue;
+            if (n % 2 == 0) {
+                r = Ui.row(this);
+                r.setGravity(Gravity.TOP);
+                liveTiles.addView(r, Ui.margins(this, -1, -2, 0, 0, n == 0 ? 0 : 10, 0, 0));
+            }
+            LinearLayout tile = Ui.card(this);
+            tile.setPadding(dp(14), dp(12), dp(14), dp(12));
+            TextView name = Ui.caption(this, a.def.label);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            tile.addView(name);
+            LinearLayout vr = Ui.row(this);
+            vr.setGravity(Gravity.BOTTOM);
+            TextView val = Ui.text(this, "–", 22, Ui.TEXT);
+            val.setTypeface(Ui.CONDENSED);
+            val.setSingleLine(true);
+            vr.addView(val);
+            if (a.def.kind == Channels.Kind.NUMBER && !a.def.unit.isEmpty()) {
+                TextView u = Ui.text(this, a.def.unit, 12, Ui.MUTED);
+                vr.addView(u, Ui.margins(this, -2, -2, 0, 5, 0, 0, 3));
+            }
+            tile.addView(vr, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+            r.addView(tile, Ui.margins(this, 0, -2, 1, n % 2 == 0 ? 0 : 5, 0, n % 2 == 0 ? 5 : 0, 0));
+            liveViews.add(new Object[]{val, i});
+            n++;
         }
+        if (n % 2 == 1 && r != null) r.addView(new View(this), Ui.margins(this, 0, 1, 1, 5, 0, 0, 0));
     }
 
-    private TextView tvTag(int idx) {
-        TextView t = new TextView(this);
-        t.setTag(idx);
-        return t;
+    private void setTpsFill(double pct) {
+        View track = (View) tpsFill.getParent();
+        int w = track.getWidth();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) tpsFill.getLayoutParams();
+        lp.width = (int) Math.round(w * Math.max(0, Math.min(100, pct)) / 100.0);
+        tpsFill.setLayoutParams(lp);
     }
 
     private void startLive() {
@@ -542,6 +751,7 @@ public final class MainActivity extends Activity {
         }
         liveRunning = true;
         liveBtn.setText("Stop live");
+        Ui.styleButton(liveBtn, Style.OUTLINE);
         liveThread = new Thread(() -> {
             int failures = 0;
             while (liveRunning) {
@@ -558,7 +768,8 @@ public final class MainActivity extends Activity {
                         liveRunning = false;
                         main.post(() -> {
                             liveBtn.setText("Start live");
-                            setStatus("Live data stopped: " + e.getMessage(), BAD);
+                            Ui.styleButton(liveBtn, Style.PRIMARY);
+                            setStatus("Live data stopped: " + e.getMessage(), Ui.RED);
                         });
                     }
                 }
@@ -573,21 +784,44 @@ public final class MainActivity extends Activity {
         liveRunning = false;
         if (liveThread != null) liveThread.interrupt();
         liveThread = null;
-        if (liveBtn != null) liveBtn.setText("Start live");
+        if (liveBtn != null) {
+            liveBtn.setText("Start live");
+            Ui.styleButton(liveBtn, Style.PRIMARY);
+        }
         closeCsv();
-        if (recordBtn != null) recordBtn.setText("Record");
+        if (recordBtn != null) {
+            recordBtn.setText("● Record");
+            Ui.styleButton(recordBtn, Style.TONAL);
+        }
     }
 
     private void showSample(LiveSampler.Sample s) {
         List<LiveSampler.Active> act = sampler.active();
-        for (TextView[] v : liveViews) {
-            int idx = (Integer) v[2].getTag();
+        int ri = sampler.indexOf(Channels.RPM);
+        if (ri >= 0 && ri < s.raw.length) {
+            double v = act.get(ri).def.scale(s.raw[ri]);
+            rpmGauge.setValue(v, String.format(Locale.US, "%.0f", v));
+        }
+        int ti = sampler.indexOf(Channels.TPS);
+        if (ti >= 0 && ti < s.raw.length) {
+            double v = act.get(ti).def.scale(s.raw[ti]);
+            tpsValue.setText(act.get(ti).def.format(s.raw[ti]) + " %");
+            setTpsFill(v);
+        }
+        int ai = sampler.indexOf(Channels.AFR1);
+        if (ai >= 0 && ai < s.raw.length) {
+            if (s.raw[ai] == 0) afrGauge.setValue(Double.NaN, null);
+            else afrGauge.setValue(act.get(ai).def.scale(s.raw[ai]), act.get(ai).def.format(s.raw[ai]));
+        }
+        int gi = sampler.indexOf(Channels.TARGET_AFR1);
+        if (gi >= 0 && gi < s.raw.length) afrGauge.setTarget(act.get(gi).def.scale(s.raw[gi]));
+        for (Object[] v : liveViews) {
+            int idx = (Integer) v[1];
             if (idx >= s.raw.length) continue;
             Channels.Def d = act.get(idx).def;
             String txt = d.format(s.raw[idx]);
-            if (d.kind == Channels.Kind.NUMBER && !d.unit.isEmpty()) txt += " " + d.unit;
             if ((d.id == Channels.AFR1 || d.id == Channels.AFR2) && s.raw[idx] == 0) txt = "no sensor";
-            v[0].setText(txt);
+            ((TextView) v[0]).setText(txt);
         }
         updateLiveCursor(s);
     }
@@ -618,7 +852,8 @@ public final class MainActivity extends Activity {
     private void toggleRecord() {
         if (csv != null) {
             closeCsv();
-            recordBtn.setText("Record");
+            recordBtn.setText("● Record");
+            Ui.styleButton(recordBtn, Style.TONAL);
             toast("Recording saved: " + csvFile.getName());
             return;
         }
@@ -634,7 +869,9 @@ public final class MainActivity extends Activity {
             for (LiveSampler.Active a : sampler.active()) h.append(',').append(a.def.name);
             w.write(h.append('\n').toString());
             csv = w;
-            recordBtn.setText("Stop rec");
+            recordBtn.setText("■ Stop rec");
+            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.RED, dp(100), 0, 0), 0x33FFFFFF, dp(100)));
+            recordBtn.setTextColor(0xFF2A0707);
         } catch (IOException e) {
             fail("Record", e);
         }
@@ -673,23 +910,41 @@ public final class MainActivity extends Activity {
         map = m;
         map.sourceName = source;
         undo.clear();
-        List<String> names = new ArrayList<>();
-        for (PcvMap.Table t : m.tables) {
-            List<PcvMap.Table> sh = m.tablesUsing(t.block);
-            String n = t.name();
-            if (sh.size() > 1) n += "  (shared ×" + sh.size() + ")";
-            names.add(n);
+        tableChips.removeAllViews();
+        chipButtons.clear();
+        chipTables.clear();
+        List<PcvMap.DataBlock> seen = new ArrayList<>();
+        for (int i = 0; i < m.tables.size(); i++) {
+            PcvMap.Table t = m.tables.get(i);
+            boolean dup = false;
+            for (PcvMap.DataBlock b : seen) if (b == t.block) dup = true;
+            if (dup) continue;
+            seen.add(t.block);
+            final int idx = i;
+            Button chip = Ui.button(this, chipName(m, t), Style.CHIP, v -> selectTable(idx));
+            tableChips.addView(chip, Ui.margins(this, -2, -2, 0, 0, 0, 8, 0));
+            chipButtons.add(chip);
+            chipTables.add(i);
         }
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, names);
-        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        tableSpinner.setAdapter(ad);
-        selectTable(0);
+        tableCard.setVisibility(View.VISIBLE);
+        selectTable(chipTables.isEmpty() ? -1 : chipTables.get(0));
         showTab(1);
+    }
+
+    private static String chipName(PcvMap m, PcvMap.Table t) {
+        int n = m.tablesUsing(t.block).size();
+        if (n <= 1) return t.name();
+        if (t.kind() == PcvMap.Kind.FUEL) return "Fuel · all " + n + " cyl";
+        return t.name() + " ×" + n;
     }
 
     private void selectTable(int pos) {
         if (map == null || pos < 0 || pos >= map.tables.size()) return;
+        tableIdx = pos;
         PcvMap.Table t = map.tables.get(pos);
+        for (int i = 0; i < chipButtons.size(); i++) {
+            Ui.styleButton(chipButtons.get(i), map.tables.get(chipTables.get(i)).block == t.block ? Style.CHIP_ON : Style.CHIP);
+        }
         tableView.setTable(t);
         PcvMap.Table cmp = null;
         if (deviceMap != null) {
@@ -697,10 +952,13 @@ public final class MainActivity extends Activity {
         }
         tableView.setCompare(cmp);
         List<PcvMap.Table> sh = map.tablesUsing(t.block);
-        String shared = sh.size() > 1 ? " · same memory as " + (sh.size() - 1) + " other table(s): editing one edits all" : "";
-        mapInfo.setText(String.format(Locale.US, "%s · %s · %d×%d (%s × %s) · unit %s%s%s",
-                map.sourceName, t.name(), t.rows(), t.cols(), t.y.name(), t.x.name(), t.unit(), shared,
-                cmp != null ? " · red = differs from PCV" : ""));
+        mapSource.setText(map.sourceName.toUpperCase(Locale.ROOT));
+        mapTitle.setText(sh.size() > 1 && t.kind() == PcvMap.Kind.FUEL ? "Fuel · all cylinders" : t.name());
+        StringBuilder info = new StringBuilder(String.format(Locale.US, "%d × %d cells · %s by %s · values in %s",
+                t.rows(), t.cols(), t.y.name(), t.x.name(), t.unit()));
+        if (sh.size() > 1) info.append("\nShared by ").append(sh.size()).append(" tables in the PCV: editing this edits all of them.");
+        if (cmp != null) info.append("\nAmber values differ from what is in the PCV.");
+        mapInfo.setText(info.toString());
         updateSelInfo();
         if (lastSample != null) updateLiveCursor(lastSample);
     }
@@ -722,7 +980,7 @@ public final class MainActivity extends Activity {
         double sum = 0;
         int n = 0;
         for (int r = s0(); r <= s2(); r++) for (int c = s1(); c <= s3(); c++) { sum += t.value(r, c); n++; }
-        selInfo.setText(String.format(Locale.US, "%s %s–%s · %s %s–%s · %d cell%s · avg %s %s",
+        selInfo.setText(String.format(Locale.US, "%s %s–%s  ·  %s %s–%s  ·  %d cell%s  ·  avg %s %s",
                 t.y.name(), t.y.label(s0()), t.y.label(s2()), t.x.name(), t.x.label(s1()), t.x.label(s3()),
                 n, n == 1 ? "" : "s", t.format(sum / n), t.unit()));
     }
@@ -835,7 +1093,11 @@ public final class MainActivity extends Activity {
         EditText e = new EditText(this);
         e.setText(map.notesText());
         e.setMinLines(5);
-        new AlertDialog.Builder(this).setTitle("Map notes (saved in the .pvm file)").setView(e)
+        e.setGravity(Gravity.TOP);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(e);
+        new AlertDialog.Builder(this).setTitle("Map notes").setMessage("Saved inside the .pvm file.").setView(wrap)
                 .setPositiveButton("OK", (d, w) -> map.setNotesText(e.getText().toString()))
                 .setNegativeButton("Cancel", null).show();
     }
@@ -916,7 +1178,7 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     unbusy();
                     deviceMap = snapshot.copy();
-                    selectTable(tableSpinner.getSelectedItemPosition());
+                    selectTable(tableIdx);
                     new AlertDialog.Builder(this).setTitle("Done")
                             .setMessage("Written and verified by reading it back. Turn the ignition off and on before starting the engine.")
                             .setPositiveButton("OK", null).show();
@@ -1090,7 +1352,10 @@ public final class MainActivity extends Activity {
         if (tableView.table() == null) { toast("Load a map first"); return; }
         EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        new AlertDialog.Builder(this).setTitle(title).setView(e)
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(e);
+        new AlertDialog.Builder(this).setTitle(title).setView(wrap)
                 .setPositiveButton("OK", (d, w) -> {
                     try {
                         cb.value(Double.parseDouble(e.getText().toString().replace(',', '.')));
@@ -1103,18 +1368,26 @@ public final class MainActivity extends Activity {
 
     private void busy(String msg) {
         unbusy();
-        busyDialog = new AlertDialog.Builder(this).setTitle("Please wait").setMessage(msg).setCancelable(false).show();
+        LinearLayout r = Ui.row(this);
+        r.setPadding(dp(24), dp(22), dp(24), dp(22));
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminate(true);
+        r.addView(pb, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        busyMsg = Ui.text(this, msg, 15, Ui.TEXT);
+        r.addView(busyMsg, Ui.margins(this, 0, -2, 1, 18, 0, 0, 0));
+        busyDialog = new AlertDialog.Builder(this).setView(r).setCancelable(false).show();
     }
 
     private void busyText(String msg) {
         main.post(() -> {
-            if (busyDialog != null) busyDialog.setMessage(msg);
+            if (busyDialog != null && busyMsg != null) busyMsg.setText(msg);
         });
     }
 
     private void unbusy() {
         if (busyDialog != null) busyDialog.dismiss();
         busyDialog = null;
+        busyMsg = null;
     }
 
     private void fail(String what, Exception e) {
@@ -1130,9 +1403,17 @@ public final class MainActivity extends Activity {
         main.post(() -> {
             if (status != null) {
                 status.setText(s);
-                status.setTextColor(colour);
+                status.setTextColor(colour == Ui.MUTED ? Ui.MUTED : Ui.TEXT);
+                statusDot.setBackground(dot(colour));
             }
         });
+    }
+
+    private static GradientDrawable dot(int colour) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(colour);
+        return g;
     }
 
     private void log(String s) {
@@ -1146,7 +1427,7 @@ public final class MainActivity extends Activity {
 
     private void refreshLog() {
         if (logText == null) return;
-        synchronized (logBuf) { logText.setText(logBuf.toString()); }
+        synchronized (logBuf) { logText.setText(logBuf.length() == 0 ? "Log is empty." : logBuf.toString()); }
     }
 
     private void toast(String s) {
@@ -1172,37 +1453,21 @@ public final class MainActivity extends Activity {
         return s.toString();
     }
 
-    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private int dp(int v) { return Ui.dp(this, v); }
 
-    private LinearLayout row() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.HORIZONTAL);
-        l.setGravity(Gravity.CENTER_VERTICAL);
-        return l;
+    private static void addChips(LinearLayout row, View... views) {
+        for (int i = 0; i < views.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = Ui.dp(row.getContext(), 8);
+            row.addView(views[i], lp);
+        }
     }
 
-    private TextView label(String s, int sp, int colour) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sp);
-        t.setTextColor(colour);
-        return t;
-    }
-
-    private Button button(String s, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setTextColor(TEXT);
-        b.setOnClickListener(l);
-        return b;
-    }
-
-    private HorizontalScrollView hscroll(View... views) {
+    private HorizontalScrollView hscroll(View content) {
         HorizontalScrollView h = new HorizontalScrollView(this);
-        LinearLayout r = row();
-        for (View v : views) r.addView(v);
-        h.addView(r);
+        h.setHorizontalScrollBarEnabled(false);
+        h.setClipToPadding(false);
+        h.addView(content);
         return h;
     }
 }

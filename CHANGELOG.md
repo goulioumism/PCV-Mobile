@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 — 2026-12-07
+New look; no protocol changes.
+- Fixed: the header sat under the status bar on Android 15 (edge-to-edge). The app now pads itself clear of the status bar, navigation bar and display cutout on every Android version.
+- Dark theme with a header status indicator and bottom navigation.
+- Live: RPM and AFR dial gauges (AFR shows the target marker), throttle bar, channel tiles.
+- Map: table chips instead of a drop-down, dark heat-map grid (blue = less fuel, orange = more), changed cells in amber.
+- Device: key/value info card. Log: monospace card. Progress dialog with spinner.
+
 ## 1.0.0 — 2026-12-07
 Rewrite from scratch based on a USB capture of the official software.
 - Fixed framing: length field is 4 + payload (earlier versions used 6 + payload).

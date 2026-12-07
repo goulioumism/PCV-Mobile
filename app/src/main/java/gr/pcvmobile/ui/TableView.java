@@ -2,7 +2,6 @@ package gr.pcvmobile.ui;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.GestureDetector;
@@ -22,14 +21,21 @@ public final class TableView extends View {
         void onSelectionChanged();
     }
 
+    // palette for signed tables (fuel %, trims): lean/negative -> neutral -> rich/positive
+    private static final int NEG = 0xFF1D4ED8, NEUTRAL = 0xFF222A36, POS = 0xFFEA580C;
+    // palette for target AFR: rich (low) -> lean (high)
+    private static final int AFR_RICH = 0xFFEA580C, AFR_MID = 0xFF3F3F46, AFR_LEAN = 0xFF0EA5E9;
+
     private PcvMap.Table table;
-    private PcvMap.Table compare; // optional: show difference against this
-    private final Paint cell = new Paint();
+    private PcvMap.Table compare; // optional: highlight cells that differ from this
+    private final Paint cell = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint head = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint line = new Paint();
-    private final Paint sel = new Paint();
-    private final Paint live = new Paint();
+    private final Paint headBg = new Paint();
+    private final Paint sel = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint selFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint live = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
     private final GestureDetector gestures;
     private boolean dragging;
@@ -43,19 +49,21 @@ public final class TableView extends View {
         super(ctx);
         density = ctx.getResources().getDisplayMetrics().density;
         text.setTextAlign(Paint.Align.CENTER);
-        text.setTextSize(11 * density);
-        text.setColor(Color.BLACK);
+        text.setTextSize(12 * density);
+        text.setTypeface(Ui.MEDIUM);
         head.setTextAlign(Paint.Align.CENTER);
         head.setTextSize(11 * density);
-        head.setColor(0xFFB0BEC5);
-        line.setColor(0xFF263238);
-        line.setStrokeWidth(1);
+        head.setTypeface(Ui.MEDIUM);
+        head.setColor(Ui.MUTED);
+        headBg.setColor(Ui.SURFACE);
         sel.setStyle(Paint.Style.STROKE);
-        sel.setStrokeWidth(3 * density);
-        sel.setColor(0xFF00E5FF);
+        sel.setStrokeWidth(2.5f * density);
+        sel.setColor(Ui.ACCENT);
+        selFill.setColor(0x262DD4BF);
         live.setStyle(Paint.Style.STROKE);
-        live.setStrokeWidth(3 * density);
-        live.setColor(0xFFFFEB3B);
+        live.setStrokeWidth(2.5f * density);
+        live.setColor(0xFFFFFFFF);
+        dot.setColor(Ui.AMBER);
         gestures = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(MotionEvent e) { return true; }
@@ -108,11 +116,13 @@ public final class TableView extends View {
         invalidate();
     }
 
-    private float headerW() { return 46 * density; }
+    private float headerW() { return 50 * density; }
 
-    private float headerH() { return 24 * density; }
+    private float headerH() { return 28 * density; }
 
-    private float cellH() { return 26 * density; }
+    private float cellH() { return 30 * density; }
+
+    private float gap() { return 2 * density; }
 
     private float cellW() {
         if (table == null) return 1;
@@ -123,7 +133,7 @@ public final class TableView extends View {
     protected void onMeasure(int w, int h) {
         int width = MeasureSpec.getSize(w);
         int rows = table == null ? 0 : table.rows();
-        setMeasuredDimension(width, (int) (headerH() + rows * cellH() + 2));
+        setMeasuredDimension(width, (int) (headerH() + rows * cellH() + 4 * density));
     }
 
     private int[] hit(float x, float y) {
@@ -164,11 +174,9 @@ public final class TableView extends View {
 
     @Override
     protected void onDraw(Canvas cv) {
-        cv.drawColor(0xFF101418);
         if (table == null) return;
-        float hw = headerW(), hh = headerH(), cw = cellW(), ch = cellH();
-        double min = table.minValue(), max = table.maxValue();
-        // colour range: use the table's actual spread so small differences show
+        float hw = headerW(), hh = headerH(), cw = cellW(), ch = cellH(), g = gap();
+        float radius = 5 * density;
         double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
         for (int r = 0; r < table.rows(); r++)
             for (int c = 0; c < table.cols(); c++) {
@@ -177,62 +185,51 @@ public final class TableView extends View {
                 lo = Math.min(lo, v);
                 hi = Math.max(hi, v);
             }
-        if (lo > hi) { lo = min; hi = max; }
+        if (lo > hi) { lo = table.minValue(); hi = table.maxValue(); }
         float ty = (text.descent() + text.ascent()) / 2;
+        float hy = (head.descent() + head.ascent()) / 2;
         for (int c = 0; c < table.cols(); c++) {
-            cv.drawText(table.x.label(c), hw + c * cw + cw / 2, hh / 2 - ty, head);
+            cv.drawText(table.x.label(c), hw + c * cw + cw / 2, hh / 2 - hy, head);
         }
         RectF rect = new RectF();
         for (int r = 0; r < table.rows(); r++) {
             float y = hh + r * ch;
-            cv.drawText(table.y.label(r), hw / 2, y + ch / 2 - ty, head);
+            cv.drawText(table.y.label(r), hw / 2, y + ch / 2 - hy, head);
             for (int c = 0; c < table.cols(); c++) {
                 double v = table.value(r, c);
                 float x = hw + c * cw;
-                rect.set(x, y, x + cw, y + ch);
-                boolean changed = compare != null && compare.raw(r, c) != table.raw(r, c);
+                rect.set(x + g / 2, y + g / 2, x + cw - g / 2, y + ch - g / 2);
                 cell.setColor(colour(v, lo, hi));
-                cv.drawRect(rect, cell);
+                cv.drawRoundRect(rect, radius, radius, cell);
+                boolean changed = compare != null && compare.raw(r, c) != table.raw(r, c);
+                text.setColor(changed ? Ui.AMBER : 0xF2FFFFFF);
                 text.setFakeBoldText(changed);
-                text.setColor(changed ? 0xFFD50000 : Color.BLACK);
                 cv.drawText(table.format(v), x + cw / 2, y + ch / 2 - ty, text);
+                if (changed) cv.drawCircle(rect.right - 4 * density, rect.top + 4 * density, 2.2f * density, dot);
             }
         }
-        for (int c = 0; c <= table.cols(); c++) cv.drawLine(hw + c * cw, hh, hw + c * cw, hh + table.rows() * ch, line);
-        for (int r = 0; r <= table.rows(); r++) cv.drawLine(hw, hh + r * ch, hw + table.cols() * cw, hh + r * ch, line);
         rect.set(hw + selC0 * cw, hh + selR0 * ch, hw + (selC1 + 1) * cw, hh + (selR1 + 1) * ch);
-        cv.drawRect(rect, sel);
+        cv.drawRoundRect(rect, radius, radius, selFill);
+        cv.drawRoundRect(rect, radius, radius, sel);
         if (liveRow >= 0 && liveCol >= 0) {
             int r = Math.round(liveRow), c = Math.round(liveCol);
             rect.set(hw + c * cw, hh + r * ch, hw + (c + 1) * cw, hh + (r + 1) * ch);
-            cv.drawRect(rect, live);
+            cv.drawRoundRect(rect, radius, radius, live);
         }
     }
 
     private int colour(double v, double lo, double hi) {
-        if (table.kind() == PcvMap.Kind.TARGET_AFR && v == 0) return 0xFF455A64;
-        double t;
+        if (table.kind() == PcvMap.Kind.TARGET_AFR) {
+            if (v == 0) return Ui.SURFACE2;
+            double t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+            return t < 0.5 ? Ui.lerp(AFR_RICH, AFR_MID, t / 0.5) : Ui.lerp(AFR_MID, AFR_LEAN, (t - 0.5) / 0.5);
+        }
         if (table.kind() == PcvMap.Kind.FUEL || table.kind() == PcvMap.Kind.TRIM) {
-            double span = Math.max(Math.abs(lo), Math.abs(hi));
-            if (span < 1) span = 1;
-            t = 0.5 + 0.5 * (v / span);
-        } else {
-            t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+            double span = Math.max(Math.max(Math.abs(lo), Math.abs(hi)), 1);
+            double t = v / span;
+            return t < 0 ? Ui.lerp(NEUTRAL, NEG, -t) : Ui.lerp(NEUTRAL, POS, t);
         }
-        t = Math.max(0, Math.min(1, t));
-        // blue (lean / low) -> white -> red (rich / high)
-        int r, g, b;
-        if (t < 0.5) {
-            double k = t / 0.5;
-            r = (int) (100 + 155 * k);
-            g = (int) (160 + 95 * k);
-            b = 255;
-        } else {
-            double k = (t - 0.5) / 0.5;
-            r = 255;
-            g = (int) (255 - 140 * k);
-            b = (int) (255 - 175 * k);
-        }
-        return Color.rgb(r, g, b);
+        double t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+        return Ui.lerp(NEUTRAL, Ui.ACCENT, t);
     }
 }
