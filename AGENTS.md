@@ -12,6 +12,9 @@ Build an independent Android USB-OTG control center for the owner's Yamaha FZ8 P
 - Test first on a stationary motorcycle, ignition on and engine off. Later verify read-only live values against the official software and independent measurements in controlled conditions. Do not encourage manipulating a phone while riding.
 - Future write support is a separate milestone: require validated format/version, known-good backup, readback comparison, explicit user confirmation, and a tested recovery path. Never make fuel/ignition changes automatically or on a moving motorcycle.
 
+## Release workflow
+Develop and release directly from main. Update CHANGELOG.md with each release. Publish the APK as the single release asset.
+
 ## Repository/build
 - Private repository: goulioumism/PCV-Mobile, branch main.
 - Current built version 0.5 diagnostic, Java, package gr.pcvmobile, Android min SDK 26, compile SDK 35, JDK 17, AGP 8.7.3, Gradle 8.9.

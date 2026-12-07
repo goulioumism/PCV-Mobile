@@ -1,0 +1,23 @@
+# PC5 Control Center 1.0.6.4 USB comparison
+
+The native Windows PC5 Control Center 1.0.6.4 was extracted from the [official Dynojet download](https://www.dynojet.com/downloads/power-commander-v/) without running the installer. This is static analysis. No PCV was connected. The download ZIP SHA-256 is `33d08cf14f5fc970b19c1ff2ae393de6c43e6ddeef3cea3e149bb2b74b135d84`. The extracted `PC5ControlCenter.exe` SHA-256 is `dcc6af70a498779331458d104b499c10993eeb688d4b1d83060fac6e601f97bb`. RVAs below are relative to PE image base `0x400000`.
+
+| Evidence | Finding |
+| --- | --- |
+| RVA `0xB8048`, especially `0xB807F–0xB80E0` and `0xB8108–0xB815E` | Generates a four-byte tag and prefixes it to the chunks. The first chunk has a two-byte command and length of payload plus four bytes, followed by payload. This differs by two bytes from the Power Core-derived length rule used in Android. The old sender's field needs comparison with a captured USB request on the target firmware before changing the Android codec. |
+| RVA `0xC68B8` and call at `0xC6941` | Adds Windows report ID zero and uses overlapped `WriteFile` with the HID output report size. The PCV's captured raw descriptor is unnumbered. |
+| RVA `0xBB02C`; command at `0xBB062`, copy at `0xBB07C`, reply check at `0xBB0B4` | Registers for command `0x0005`, copies caller-provided request bytes, sends the request, waits up to 200 ms, and checks reply payload length against the caller's expected length. The caller's channel list and firmware gates require separate verification. |
+| RVAs `0xB73C0` and `0xB743C`; comparison at `0xB7477` | The Windows receive worker sends `0x2102` and `0x2103` through the CAN path. The waiter dispatcher selects by command. The packet tag's role in reassembly and whether the target echoes the tag on command `0x0005` still need a USB trace. |
+| RVA `0xBB0F0`; reply check at `0xBB152` | The `0x00EB` wrapper expects eight payload bytes. The target's observed reply under Android has six using the existing Android interpretation. This wrapper alone cannot establish that the official host successfully connects to 1.8.5. |
+
+The Android 0.5 build sends `0x0005` with IDs `1C C5`, length field `08 00`, and requires the reply tag and command to match. Two concrete differences to compare are the transmitted length field and the receive dispatch. No length change or looser matching has been applied. Capture normal startup through the first read-only live update using an official client that succeeds on the target. Preserve report boundaries, direction, timing, preceding requests, and the complete first telemetry request and reply.
+
+## Android 0.5 physical run (owner screenshot 2476)
+
+- Firmware query `EB 00 06 00` completed a 64-byte OUT transfer. A reply with the same tag arrived after five IN reports. Its first 16 bytes were `6B 0B BB 26 EB 00 0C 00 05 08 01 00 00 00 00 00`. Length `0x000C` can describe eight payload bytes under the legacy host rule or six under the Android 0.5 rule. The four zero bytes after the version are consistent with the older host's eight-byte expectation and do not determine the wire rule on their own.
+- The first RPM/TPS request was `20 2A 8D 25 05 00 08 00 1C C5` plus report padding. OUT completed with 64 bytes. Android counted 320 IN reports, zero short reports and zero with the request tag before timing out. The only two unrelated headers shown for this exchange were both `0x2102`. This log does not count commands over all 320 reports, so it cannot exclude a `0x0005` reply with a different tag.
+- Applying the legacy sender's rule to two channel bytes yields length `06 00`; the observed Android request carried `08 00`. If this firmware interprets the request using the older rule, the latter advertises four payload bytes and includes two padding zeros in the apparent channel list. This is a candidate explanation, pending a known-good telemetry exchange.
+
+## Android 0.6 physical verification on firmware 1.8.5
+
+On 2026-12-06 the owner reported that live reads worked on the same PCV. Screenshot 2482 shows version 0.6, a matched firmware reply, LEGACY_PCV framing, and the last valid full channel sample after disconnection. The displayed values include 0 RPM, TPS 0.1%, wideband AFR 9.99, target AFR 0.0, long-term trim 0.00 and flags 0x00000004. Build de67fe4e662f9e52503b492be57a961a5b25c7fd therefore completed the full channel read on this unit using legacy length encoding and strict tag and command matching. No sensor reference measurement was supplied to validate AFR accuracy or channel scaling. Device writes and map transfer were outside this test.
