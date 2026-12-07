@@ -1,11 +1,30 @@
-# PCV Mobile 0.8
+﻿# PCV Mobile
 
-Independent Android USB-OTG diagnostics for Dynojet Power Commander V. The app reads firmware information and requests live channel status. Firmware identification was observed on 1.8.5 in earlier versions. Version 0.6 uses the legacy Control Center length convention for channel reads on the observed 1.8.5 firmware signature. The owner verified live telemetry on 1.8.5 with Android 0.6. Version 0.8 adds continuous foreground CSV recording until Stop or disconnection and an offline PVM v2 directory viewer for table IDs and RPM/TPS axes. File export uses the Android document picker. The legacy five-second diagnostic remains available. See [protocol notes](docs/protocol.md) and [handover](PROJECT_HANDOVER.md).
+Android USB-OTG companion for a Dynojet Power Commander V (built for a Yamaha FZ8, firmware 0.1.8.5).
+It is an independent client based on observed USB traffic, not affiliated with Dynojet.
 
-Build with JDK 17, Gradle 8.9, Android SDK 35 and build-tools 35.0.0. Open the repository root in Android Studio or run `gradle --no-daemon :app:assembleDebug`. The workflow runs both Java test suites and verifies the debug APK signature.
+## Features
+- **Live**: RPM, TPS, AFR, target AFR, AutoTune trim/correction, flags and more at 10 Hz; CSV recording and export.
+- **Map**: read the map from the PCV; open/save `.pvm` files (byte-compatible with the official software);
+  heat-map editor with block selection, +/-1, +/-5, set, +/-%, smoothing, undo; live operating-point cursor;
+  cells that differ from the PCV are shown in red; notes.
+- **AutoTune**: accept trims (adds the trim table into fuel and clears it), reset trims.
+- **Send to PCV**: writes only the changed table cells, after an automatic backup of the current PCV map,
+  with the engine off, then reads everything back to verify.
+- **Device**: firmware, serial, map part number, live-channel probe, full 32 KB FRAM backup.
 
-Select live channels for display and CSV from the seven channels used by the verified 0.6 full read. Open a PVM and select a second file to compare changed cell counts for matching table IDs, identical RPM/TPS axes and tightly packed single-byte grids.
+## Safety
+- Writes need the engine stopped (RPM 0) and an explicit confirmation. Only table values are written;
+  maps whose table ids or axes differ from the PCV are refused.
+- Every write is backed up first (`Android/data/gr.pcvmobile/files/backups`).
+- Don't use the phone while riding. Check AFR with an independent wideband reading before trusting a tune.
 
-Version 0.10 groups Live, Features and Tables. Feature inspection uses version-gated, read-only FRAM discovery on firmware 1.8.5. Physical validation is pending. Get Map, Send Map, Warmup Fuel and configuration writes are unavailable.
+## Build
+JDK 17, Android SDK 35, Gradle 8.9:
 
-0.11 adds experimental read-only USB table capture for firmware 1.8.5 with raw JSON export. It follows the C3 Mobile default directory, eight-byte table list and 16-byte headers. Export is available only after reading all supported valid tables. This is not a restorable PVM or a complete configuration backup.
+```
+gradle :app:testDebugUnitTest :app:assembleDebug
+```
+CI: `.github/workflows/build-pcv.yml` runs the tests and uploads the APK.
+
+Protocol notes: [docs/protocol.md](docs/protocol.md).

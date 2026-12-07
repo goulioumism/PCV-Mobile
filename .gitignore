@@ -1,8 +1,11 @@
 .gradle/
-**/build/
-/local.properties
-/.idea/
+build/
+*/build/
+local.properties
+.idea/
 *.iml
-/test-classes/
-/research/
-*.apk
+captures/
+research/
+*.pcapng
+*.dfu
+*.pvu

@@ -1,45 +1,41 @@
 name: Build PCV Mobile APK
 on:
-  workflow_dispatch:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - name: Run codec tests
+      - name: Unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+      - name: Build APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Name and checksum
         run: |
-          mkdir -p test-classes
-          javac -d test-classes app/src/main/java/gr/pcvmobile/PcvProtocol.java app/src/main/java/gr/pcvmobile/PcvReadEngine.java tests/ProtocolTest.java tests/EngineTest.java
-          java -cp test-classes ProtocolTest
-          java -cp test-classes EngineTest
-      - name: Build signed debug APK
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
-      - name: Verify APK signature and name output
-        run: |
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" PCV-Mobile-v0.18-debug.apk
-          sha256sum PCV-Mobile-v0.18-debug.apk > PCV-Mobile-v0.18-debug.apk.sha256
+          set -euo pipefail
+          version=$(grep -oP "versionName '\K[^']+" app/build.gradle)
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk "out/PCV-Mobile-v${version}-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "out/PCV-Mobile-v${version}-debug.apk"
+          (cd out && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: PCV-Mobile-APK
-          path: |
-            PCV-Mobile-v0.18-debug.apk
-            PCV-Mobile-v0.18-debug.apk.sha256
-          if-no-files-found: error
+          path: out/
