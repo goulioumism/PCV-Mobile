@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 — 2026-12-08
+- New: "Features" on the Device tab. It reads the accel pump, quick shifter, start-up fuel and map switch settings the PCV has, and lets you turn each one on or off and change the values the official software's pages offer:
+  - accel pump: trigger, duration, fuel;
+  - quick shifter: switch, switch style, mode, minimum RPM, shift interval, kill times;
+  - start-up fuel: mode, run time, add fuel, temperature points;
+  - map switch: switch.
+- Writes work like AutoTune settings: the engine must be off, a backup is saved first, only the changed bytes are written, then clear errors and update device, then the settings are read back and verified. A block of an unexpected size is refused. If the PCV changed since it was read, the write is refused.
+- Not tested on the bike yet.
+- Rev limiter and Rev X-tend are not editable: the official software has no user page for the first, and the second needs a feature key.
+
 ## 1.4.0 — 2026-12-08
 - Updates install over the previous version. Every build is now signed with one permanent key, supplied to CI as a repository secret and never stored in Git; before, each CI build had its own throwaway debug key. Uninstall once more to move from 1.3.x to 1.4.0; after that, updates install directly.
 - App icon: a gauge with a teal dial, red zone and amber needle on the app's dark panel. It is an adaptive icon with a monochrome layer for themed icons.

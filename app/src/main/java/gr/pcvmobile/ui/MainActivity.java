@@ -39,6 +39,7 @@ import gr.pcvmobile.map.MapOps;
 import gr.pcvmobile.map.PcvMap;
 import gr.pcvmobile.map.PvmFile;
 import gr.pcvmobile.pcv.AutoTuneConfig;
+import gr.pcvmobile.pcv.FeatureConfig;
 import gr.pcvmobile.pcv.Channels;
 import gr.pcvmobile.pcv.LiveSampler;
 import gr.pcvmobile.pcv.PcvClient;
@@ -457,6 +458,7 @@ public final class MainActivity extends Activity {
         LinearLayout actions = Ui.row(this);
         actions.addView(Ui.button(this, "Refresh", Style.PRIMARY, v -> refreshDeviceInfo()));
         actions.addView(Ui.button(this, "AutoTune", Style.TONAL, v -> openAutoTune()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "Features", Style.TONAL, v -> openFeatures()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "Probe channels", Style.TONAL, v -> probeChannels()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "FRAM backup", Style.TONAL, v -> framBackup()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "Backups", Style.OUTLINE, v -> showBackups()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
@@ -473,7 +475,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout safe = Ui.card(this);
         safe.addView(Ui.caption(this, "Safety"));
-        safe.addView(Ui.text(this, "• Only fuel, target AFR and AutoTune tables, and the AutoTune settings, are ever written.\n"
+        safe.addView(Ui.text(this, "• Only fuel, target AFR and AutoTune tables, and the AutoTune, accel pump, quick shifter, start-up fuel and map switch settings, are ever written.\n"
                 + "• A backup is saved before every write, and every write is read back and verified.\n"
                 + "• Writing is refused while the engine is running.", 13, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 6, 0, 0));
         p.addView(safe, Ui.margins(this, -1, -2, 0, 0, 12, 0, 0));
@@ -1314,6 +1316,150 @@ public final class MainActivity extends Activity {
             w.write(String.format(Locale.US, "AutoTune settings @ FRAM %04X\n%s\n", cfg.autoTuneAddr, HidFrame.hex(cfg.originalBlockBytes())));
         }
         return f;
+    }
+
+    // ------------------------------------------------------------ other features
+
+    private void openFeatures() {
+        PcvClient c = requireClient();
+        if (c == null) return;
+        boolean wasLive = liveRunning;
+        stopLive();
+        busy("Reading feature settings…");
+        io.execute(() -> {
+            try {
+                List<FeatureConfig> list = FeatureConfig.readAll(c);
+                for (FeatureConfig fc : list) {
+                    log(String.format(Locale.US, "%s: block %04X, %s, %s", fc.kind.title, fc.blockAddr,
+                            fc.enabled() ? "on" : "off", HidFrame.hex(fc.originalBlockBytes())));
+                }
+                main.post(() -> {
+                    unbusy();
+                    showFeatureList(c, list, wasLive);
+                });
+            } catch (IOException e) {
+                fail("Read feature settings", e);
+                if (wasLive) main.post(this::startLive);
+            }
+        });
+    }
+
+    private void showFeatureList(PcvClient c, List<FeatureConfig> list, boolean wasLive) {
+        if (list.isEmpty()) {
+            toast("This PCV has none of these features");
+            if (wasLive) startLive();
+            return;
+        }
+        String[] names = new String[list.size()];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = list.get(i).kind.title + "  —  " + (list.get(i).enabled() ? "ON" : "off");
+        }
+        new AlertDialog.Builder(this).setTitle("PCV features")
+                .setItems(names, (d, w) -> showFeature(c, list.get(w), wasLive))
+                .setNegativeButton("Close", (d, w) -> {
+                    if (wasLive) startLive();
+                })
+                .setCancelable(false).show();
+    }
+
+    private void showFeature(PcvClient c, FeatureConfig cfg, boolean wasLive) {
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        CheckBox enabled = check(cfg.kind.title + " on", cfg.enabled());
+        f.addView(enabled);
+        List<FeatureConfig.Field> fields = cfg.kind.fields;
+        View[] inputs = new View[fields.size()];
+        for (int i = 0; i < inputs.length; i++) {
+            FeatureConfig.Field fd = fields.get(i);
+            double v = cfg.get(fd);
+            if (fd.options != null) {
+                Button b = Ui.button(this, "", Style.OUTLINE, null);
+                int cur = (int) v;
+                b.setTag(cur);
+                b.setText(cur >= 0 && cur < fd.options.length ? fd.options[cur] : "Value " + cur);
+                b.setOnClickListener(x -> {
+                    int n = ((Integer) b.getTag() + 1) % fd.options.length;
+                    if (n < 0) n = 0;
+                    b.setTag(n);
+                    b.setText(fd.options[n]);
+                });
+                inputs[i] = b;
+            } else {
+                inputs[i] = numberField(fd.scale > 1 ? fmt3(v) : fmt(v), fd.signed());
+            }
+            f.addView(labeled(fd.label, inputs[i]), Ui.margins(this, -1, -2, 0, 0, 4, 0, 0));
+        }
+        f.addView(Ui.text(this, cfg.readOnlySummary(), 12, Ui.MUTED), Ui.margins(this, -1, -2, 0, 0, 12, 0, 4));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(f);
+        new AlertDialog.Builder(this).setTitle(cfg.kind.title).setView(sv)
+                .setPositiveButton("Save to PCV", (d, w) -> {
+                    try {
+                        cfg.setEnabled(enabled.isChecked());
+                        for (int i = 0; i < inputs.length; i++) {
+                            FeatureConfig.Field fd = fields.get(i);
+                            double v = fd.options != null ? (Integer) inputs[i].getTag() : parseNum((EditText) inputs[i]);
+                            cfg.set(fd, v);
+                        }
+                    } catch (IllegalArgumentException ex) {
+                        toast(ex.getMessage());
+                        if (wasLive) startLive();
+                        return;
+                    }
+                    if (!cfg.changed()) {
+                        toast("Nothing changed");
+                        if (wasLive) startLive();
+                        return;
+                    }
+                    writeFeature(c, cfg, wasLive);
+                })
+                .setNegativeButton("Cancel", (d, w) -> {
+                    if (wasLive) startLive();
+                })
+                .setCancelable(false).show();
+    }
+
+    private void writeFeature(PcvClient c, FeatureConfig cfg, boolean wasLive) {
+        busy("Writing " + cfg.kind.title + " settings…");
+        io.execute(() -> {
+            try {
+                requireEngineOff(c);
+                File b = saveFeatureBackup(cfg);
+                cfg.write(c);
+                log(cfg.kind.title + " settings written and verified (backup " + b.getName() + ")");
+                main.post(() -> {
+                    unbusy();
+                    new AlertDialog.Builder(this).setTitle("Done")
+                            .setMessage(cfg.kind.title + " is now " + (cfg.enabled() ? "ON" : "OFF")
+                                    + ". Written and verified by reading it back.\n\nTurn the ignition off and on before starting the engine.")
+                            .setPositiveButton("OK", null).show();
+                    if (wasLive) startLive();
+                });
+            } catch (IOException e) {
+                fail("Write " + cfg.kind.title + " settings", e);
+            }
+        });
+    }
+
+    private File saveFeatureBackup(FeatureConfig cfg) throws IOException {
+        File dir = new File(getExternalFilesDir(null), "backups");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        String tag = cfg.kind.name().toLowerCase(Locale.US).replace('_', '-');
+        File f = new File(dir, "pcv-" + tag + "-before-" + stamp() + ".txt");
+        try (FileWriter w = new FileWriter(f)) {
+            w.write(String.format(Locale.US, "Feature Address Table @ FRAM %04X\n%s\n", cfg.featureAddr, HidFrame.hex(cfg.originalFeatureBytes())));
+            w.write(String.format(Locale.US, "%s settings @ FRAM %04X\n%s\n", cfg.kind.title, cfg.blockAddr, HidFrame.hex(cfg.originalBlockBytes())));
+        }
+        return f;
+    }
+
+    /** Up to three decimals, for values stored in finer units (µs, ms, tenths). */
+    private static String fmt3(double v) {
+        if (v == Math.rint(v)) return String.valueOf((long) v);
+        String s = String.format(Locale.US, "%.3f", v);
+        return s.replaceAll("0+$", "");
     }
 
     private CheckBox check(String label, boolean on) {

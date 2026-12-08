@@ -52,6 +52,26 @@ final class FakePcv implements PcvClient.Link {
         System.arraycopy(feat, 0, fram, 0x6844, feat.length);
         byte[] at = HidFrame.unhex("2e 00 00 00 01 00 00 00 14 14 c0 27 09 00 00 00 0a fb 96 6e a0 73 00 00 00 00 00 00 01 10 02 19 01 10 02 19 00 00 00 00 00 00 00 01 fa 00");
         System.arraycopy(at, 0, fram, 0x690E, at.length);
+        // Map switch, quick shifter and rev limiter blocks as read in the capture
+        byte[] ms = HidFrame.unhex("09 00 00 00 00 01 fa 00 02");
+        System.arraycopy(ms, 0, fram, 0x6870, ms.length);
+        byte[] qs = HidFrame.unhex("23 00 00 00 01 01 01 b8 0b fa 00 08 4c 01 00 f8 24 01 00 70 11 01 00 e8 fd 00 00 e8 fd 00 00 01 01 01 01");
+        System.arraycopy(qs, 0, fram, 0x6879, qs.length);
+        byte[] rl = HidFrame.unhex("12 00 00 00 50 2d 01 01 01 01 00 00 64 00 c8 00 00 00");
+        System.arraycopy(rl, 0, fram, 0x689C, rl.length);
+        // Start fuel and accel pump were not read in the capture: made up in the driver's layout
+        byte[] sf = new byte[41];
+        put32(sf, 0, 41);
+        put32(sf, 5, 10000);        // 10 s
+        sf[9] = 5;                  // +5 %
+        sf[10] = 2;
+        put16(sf, 11, 200);         // 20.0°
+        sf[13] = 15;
+        put16(sf, 14, 800);         // 80.0°
+        sf[16] = 0;
+        System.arraycopy(sf, 0, fram, 0x68DB, sf.length);
+        byte[] ap = HidFrame.unhex("0a 00 00 00 00 64 00 05 00 0a"); // 10.0 %, 5 revs, +10 %
+        System.arraycopy(ap, 0, fram, 0x6904, ap.length);
         byte[] cfg = HidFrame.unhex("0f 00 00 00 01 be 05 00 c8 00 0f 00 c8 00 00");
         System.arraycopy(cfg, 0, fram, 0x6a3c, cfg.length);
         // axes

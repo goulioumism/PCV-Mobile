@@ -88,8 +88,26 @@ Ids/type/precision from the host library (e.g. 1C RPM U16, C5 TPS U16 ÷10, E0 A
   enrichment aggressiveness (4) | enleanment aggressiveness (4) | sensor check (6) | hardware switch (4).
   The capture changed run time 601 s → 600 s.
 
+- Other feature blocks (serializers in DJ.Devices.PC5.Configs; each starts with its size u32):
+  - MapSwitch (0x6870, 9): input u8 | trigger state u8 | filter ms u16 | map position u8. Capture: `09 00 00 00 00 01 fa 00 02`.
+  - QuickShift (0x6879, 35): input u8 | trigger edge u8 | mode u8 (0 single time, 1 gear dependent) |
+    minimum rpm u16 | shift interval ms u16 | kill times 1-2…5-6 u32 µs | output channel 1–4 kill u8.
+    Capture: 3000 rpm, 250 ms, 85/75/70/65/65 ms, all four channels.
+  - RevLimiter (0x689C, 18): rpm u16 | 4 × channel enable u8 | 4 × rpm offset u16. Not edited.
+  - RevXtend (0x68AE, 45): needs a feature key. Not edited.
+  - StartFuel (0x68DB, 41): mode u8 (0 run time, 1 engine temperature) | time u32 ms | adjustment s8 % |
+    translations used u8 | 10 × (temperature u16 ÷10, adjustment s8 %). Not in the capture.
+  - AccelPump (0x6904, 10): mode u8 (0 simple) | trigger s16 ÷10 % throttle change | duration u16 revs |
+    adjustment s8 %. Not in the capture.
+  - The official pages (AccelPump/QuickShift/StartFuel/MapSwitchUserConfig) map the Switch to the input byte
+    (0 = switch input 1), Switch style to the trigger edge byte (0 normally closed, 1 normally open), and
+    Single time mode to the 1-2 kill time. Quick shifter kill mode sets the output channel bytes from the
+    PCV's channel types; the app leaves those bytes alone.
+
 The app edits only: the AutoTune feature bit, AutoTune flags bits 0–1, run time, engine temperature,
-max enrichment and max enleanment (the fields on the official AutoTune page).
+max enrichment and max enleanment (the fields on the official AutoTune page); and the fields in
+`FeatureConfig.Kind` with feature bits 0, 2, 4 and 5 (the official Accel Pump, Quick Shifter,
+Start-Up Fuel and Map Switch pages).
 
 ## Not known yet
 - Bit layout of the live AutoTune and system flag channels (shown as hex).

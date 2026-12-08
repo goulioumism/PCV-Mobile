@@ -18,7 +18,11 @@ Java, package `gr.pcvmobile`, minSdk 26, compileSdk 35, JDK 17, AGP 8.7.3, Gradl
 - Map writes: FRAM table data only, inside windows registered by `DeviceMapIO.plan`, single-report
   chunks (≤50 bytes), wrapped in 0x5002 … 0x5003 (edit mode) like `MapWriter.Write`. Read back inside edit mode; send nothing after 0x5003.
 - Settings writes: only the AutoTune fields in `AutoTuneConfig` (feature bit 6, flags bits 0–1, run time,
-  temperature, max enrichment/enleanment), changed bytes only, then 0x5001 and 0x5000 like `WriteDataFile`.
+  temperature, max enrichment/enleanment) and the fields listed in `FeatureConfig.Kind` (accel pump, quick
+  shifter, start-up fuel, map switch: the official *UserConfig pages, plus their feature bits 0/2/4/5),
+  changed bytes only, then 0x5001 and 0x5000 like `WriteDataFile`. Blocks with an unexpected size are refused;
+  `FeatureConfig` re-reads before writing and refuses if the device changed. Rev limiter and Rev X-tend are not
+  written (no official user page / needs a feature key).
 - Every write: engine off (0 rpm read from the PCV), backup first, read-back verify.
   Never write the table directory, axes, other configuration, or flash; never touch the bootloader.
 - Keep proprietary binaries, firmware images and private captures out of Git.
