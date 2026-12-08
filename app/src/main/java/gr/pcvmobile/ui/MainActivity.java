@@ -38,6 +38,7 @@ import gr.pcvmobile.map.DeviceMapIO;
 import gr.pcvmobile.map.MapOps;
 import gr.pcvmobile.map.PcvMap;
 import gr.pcvmobile.map.PvmFile;
+import gr.pcvmobile.map.TrimCalc;
 import gr.pcvmobile.pcv.AutoTuneConfig;
 import gr.pcvmobile.pcv.Channels;
 import gr.pcvmobile.pcv.LiveSampler;
@@ -69,7 +70,7 @@ import static gr.pcvmobile.ui.Ui.Style;
 public final class MainActivity extends Activity {
 
     private static final String ACTION_USB_PERMISSION = "gr.pcvmobile.USB_PERMISSION";
-    private static final int REQ_OPEN_PVM = 1, REQ_SAVE_PVM = 2, REQ_EXPORT_LOG = 3, REQ_EXPORT_CSV = 4, REQ_EXPORT_FRAM = 5;
+    private static final int REQ_OPEN_PVM = 1, REQ_SAVE_PVM = 2, REQ_EXPORT_LOG = 3, REQ_EXPORT_CSV = 4, REQ_EXPORT_FRAM = 5, REQ_OPEN_CSV = 6;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -440,6 +441,7 @@ public final class MainActivity extends Activity {
                 Ui.button(this, "Select all", Style.CHIP, v -> tableView.selectAll()),
                 Ui.button(this, "↶ Undo", Style.CHIP, v -> undo()),
                 Ui.button(this, "Copy to…", Style.CHIP, v -> copyTableTo()),
+                Ui.button(this, "Trims from log…", Style.CHIP, v -> trimsFromLog()),
                 Ui.button(this, "Accept trims", Style.CHIP, v -> acceptTrims()),
                 Ui.button(this, "Reset trims", Style.CHIP, v -> resetTrims()));
         HorizontalScrollView eh = hscroll(edits);
@@ -1067,6 +1069,84 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null).show();
     }
 
+    /** Trims from a log recorded with AutoTune off, against this map's Target AFR table. */
+    private void trimsFromLog() {
+        if (map == null) { toast("Read the map from the PCV first"); return; }
+        boolean haveLast = csvFile != null && csvFile.exists() && csv == null;
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Trims from a log")
+                .setMessage("Use a log recorded with AutoTune OFF and with the map that is in the PCV now (read it first). "
+                        + "The app compares the measured AFR with this map's Target AFR table, using only steady, warm-engine samples, "
+                        + "and puts the result in the AutoTune trim table. Review it, then use “Accept trims” and “Send to PCV”."
+                        + (csv != null ? "\n\nStop the recording first to use it." : ""))
+                .setNeutralButton("Open CSV…", (d, w) -> {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                    startActivityForResult(i, REQ_OPEN_CSV);
+                })
+                .setNegativeButton("Cancel", null);
+        if (haveLast) {
+            b.setPositiveButton("Last recording", (d, w) -> {
+                try (InputStream in = new FileInputStream(csvFile)) {
+                    calcTrims(new String(readAll(in), StandardCharsets.UTF_8), csvFile.getName());
+                } catch (IOException e) {
+                    fail("Trims from log", e);
+                }
+            });
+        }
+        b.show();
+    }
+
+    private void calcTrims(String text, String name) {
+        if (map == null) { toast("Read the map from the PCV first"); return; }
+        TrimCalc.Result r;
+        TrimCalc.Log lg;
+        try {
+            lg = TrimCalc.Log.parseCsv(text);
+            r = TrimCalc.compute(map, lg, new TrimCalc.Settings());
+        } catch (IOException | IllegalStateException e) {
+            new AlertDialog.Builder(this).setTitle("Trims from log").setMessage(e.getMessage()).setPositiveButton("OK", null).show();
+            return;
+        }
+        log("Trims from " + name + ": " + r.summary().replace("\n", ";"));
+        StringBuilder m = new StringBuilder();
+        m.append(String.format(Locale.US, "%s · %.1f min\n\n", name, lg.durationMs() / 60000.0));
+        int autoTuneRows = r.rejected.getOrDefault(TrimCalc.R_AUTOTUNE, 0);
+        if (autoTuneRows > r.total / 2) {
+            m.append("AutoTune was on during most of this log, so it can't be used. Turn AutoTune off, ride, and record again.\n\n");
+        }
+        if (!lg.hasAutoTune) m.append("This log has no AutoTune columns, so the app can't check that AutoTune was off.\n");
+        if (!lg.hasRunTime) m.append("This log has no engine run time, so warm-up samples can't be left out.\n");
+        m.append(r.summary());
+        int cells = r.cells();
+        if (cells == 0) {
+            m.append("\n\nNo cell got enough good samples (").append(new TrimCalc.Settings().minSamples)
+                    .append(" or more). Ride longer at steady throttle.");
+            new AlertDialog.Builder(this).setTitle("Trims from log").setMessage(m.toString()).setPositiveButton("OK", null).show();
+            return;
+        }
+        m.append(String.format(Locale.US, "\n\n%d cells get a trim, from %+d to %+d %%.", cells, r.min(), r.max()));
+        if (r.clipped > 0) m.append(String.format(Locale.US, " %d were limited to ±%d.", r.clipped, new TrimCalc.Settings().cap));
+        int existing = TrimCalc.existingTrims(map);
+        if (existing > 0) m.append(String.format(Locale.US, "\n\nThe trim table already has %d trims (from AutoTune). They will be replaced. Cancel and use “Accept trims” first to keep them.", existing));
+        new AlertDialog.Builder(this)
+                .setTitle("Trims from log")
+                .setMessage(m.toString())
+                .setPositiveButton("Put in trim table", (d, w) -> {
+                    snapshotAll();
+                    try {
+                        int n = TrimCalc.apply(map, r);
+                        PcvMap.Table t = map.find(0x7E);
+                        selectTable(map.tables.indexOf(t));
+                        toast(n + " trims in the AutoTune trim table. Review, then “Accept trims”.");
+                    } catch (IllegalStateException e) {
+                        toast(e.getMessage());
+                    }
+                    tableView.invalidate();
+                    updateSelInfo();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
     private void copyTableTo() {
         PcvMap.Table from = tableView.table();
         if (from == null) return;
@@ -1469,6 +1549,11 @@ public final class MainActivity extends Activity {
                     try (InputStream in = new FileInputStream(csvFile)) { writeUri(uri, readAll(in)); }
                     toast("CSV exported");
                     break;
+                case REQ_OPEN_CSV:
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        calcTrims(new String(readAll(in), StandardCharsets.UTF_8), nameOf(uri));
+                    }
+                    break;
                 case REQ_EXPORT_FRAM:
                     if (pendingFramDump != null) writeUri(uri, pendingFramDump);
                     pendingFramDump = null;
@@ -1503,7 +1588,7 @@ public final class MainActivity extends Activity {
         int n;
         while ((n = in.read(b)) > 0) {
             o.write(b, 0, n);
-            if (o.size() > 4 << 20) throw new IOException("File too large");
+            if (o.size() > 16 << 20) throw new IOException("File too large");
         }
         return o.toByteArray();
     }

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.0 — 2026-12-08
+- New: **Trims from log…** on the Map tab. It works out fuel trims from a log recorded with AutoTune off, using the loaded map's Target AFR table. It uses only good samples: warm engine (600 s run time), AutoTune not correcting, valid AFR (10.5–18.0), at least 1000 rpm, no engine braking, and throttle and rpm steady from 300 ms before the sample until the AFR reading (100 ms sensor delay). It also skips samples where the Target AFR table has no target. A cell needs at least 10 samples, and trims are limited to ±20. The trims go into the AutoTune trim table for review; then use "Accept trims" and "Send to PCV" as before.
+
 ## 1.2.0 — 2026-12-08
 Protocol fixes from the official PC5 driver code (unpacked from Power Core and read), checked against the capture.
 - Fixed live data ("no live channels"): the channel reply has no status byte. Each value has its type's size, and requests are grouped to stay within 128 bytes.
