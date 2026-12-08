@@ -16,7 +16,7 @@ Java, package `gr.pcvmobile`, minSdk 26, compileSdk 35, JDK 17, AGP 8.7.3, Gradl
   either seen in a capture or read in its PC5 driver code (the actual send path, not just an enum).
   See `docs/protocol.md`.
 - Map writes: FRAM table data only, inside windows registered by `DeviceMapIO.plan`, single-report
-  chunks (≤50 bytes), wrapped in 0x5002 … 0x5003 (edit mode) like `MapWriter.Write`.
+  chunks (≤50 bytes), wrapped in 0x5002 … 0x5003 (edit mode) like `MapWriter.Write`. Read back inside edit mode; send nothing after 0x5003.
 - Settings writes: only the AutoTune fields in `AutoTuneConfig` (feature bit 6, flags bits 0–1, run time,
   temperature, max enrichment/enleanment), changed bytes only, then 0x5001 and 0x5000 like `WriteDataFile`.
 - Every write: engine off (0 rpm read from the PCV), backup first, read-back verify.

@@ -39,7 +39,7 @@ Sources: the capture, and the official PC5 driver code (`DJ.Devices.PC5.dll`,
 | 0xEB firmware | empty | version bytes b3.b2.b1.b0 (`05 08 01 00` = 0.1.8.5) + u32 | ReadFirmwareInfo |
 
 ### Write sequences used by the official software
-- **Map tables** (`MapWriter.Write`): 0x5002, then 0x04 for each changed block, then 0x5003. No 0x5000/0x5001.
+- **Map tables** (`MapWriter.Write`): 0x5002, then 0x04 for each changed block, then 0x5003. No 0x5000/0x5001. The app reads the written bytes back before 0x5003, as the official restore path does (WriteMemory, ReadDataFile, ExitEditMode). After 0x5003 the PCV stores the map and answers nothing for a while (three 0x03 reads timed out on the owner's PCV), and `MapWriter.Write` sends nothing more, so the app stops there too.
 - **Configuration** (`BaseProvider.WriteDataFile`): 0x04 for each changed block, then 0x5001, then 0x5000.
   This is the sequence in the capture (it wrote only configuration blocks).
 

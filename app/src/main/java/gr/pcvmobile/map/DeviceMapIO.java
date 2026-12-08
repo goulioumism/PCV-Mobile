@@ -196,9 +196,11 @@ public final class DeviceMapIO {
     }
 
     /**
-     * Executes a plan the way the official software sends a map (MapWriter.Write):
-     * enter edit mode, write the changed bytes, exit edit mode. Then reads every
-     * write back and compares.
+     * Executes a plan the way the official software sends a map: enter edit mode,
+     * write the changed bytes, read them back and compare while still in edit mode
+     * (as the restore path does: WriteMemory, ReadDataFile, then ExitEditMode), and
+     * exit edit mode last. After 0x5003 the PCV stores the map and does not answer
+     * for a while; MapWriter.Write sends nothing more after it, and neither does this.
      */
     public static void execute(PcvClient c, PcvMap map, Plan plan, Progress p) throws IOException {
         int total = plan.writes.size();
@@ -211,25 +213,26 @@ public final class DeviceMapIO {
                 if (p != null) p.step(String.format(Locale.US, "Writing %d bytes at %06X", w[1], w[0]), i, total);
                 c.writeFram(w[0], plan.data.get(i));
             }
+            for (int i = 0; i < total; i++) {
+                long[] w = plan.writes.get(i);
+                if (p != null) p.step("Verifying", i, total);
+                byte[] back = c.readFram(w[0], (int) w[1]);
+                if (!java.util.Arrays.equals(back, plan.data.get(i))) {
+                    throw new IOException(String.format(Locale.US, "Verify failed at %06X. Re-read the map and check before riding.", w[0]));
+                }
+            }
         } catch (IOException e) {
             failure = e;
         } finally {
+            if (p != null) p.step("Leaving edit mode (the PCV stores the map)", total, total);
             try {
                 c.exitEditMode();
             } catch (IOException e) {
                 if (failure == null) failure = e;
             }
+            c.clearWriteWindows();
         }
         if (failure != null) throw failure;
-        if (p != null) p.step("Verifying", total, total);
-        for (int i = 0; i < total; i++) {
-            long[] w = plan.writes.get(i);
-            byte[] back = c.readFram(w[0], (int) w[1]);
-            if (!java.util.Arrays.equals(back, plan.data.get(i))) {
-                throw new IOException(String.format(Locale.US, "Verify failed at %06X. Re-read the map and check before riding.", w[0]));
-            }
-        }
-        c.clearWriteWindows();
     }
 
     private static void requireFram(long ptr, String what) throws IOException {

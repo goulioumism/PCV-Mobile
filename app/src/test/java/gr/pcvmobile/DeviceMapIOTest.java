@@ -76,8 +76,12 @@ public class DeviceMapIOTest {
         MapOps.add(fuel, 10, 2, 12, 5, 4); // 12 cells
         DeviceMapIO.Plan plan = DeviceMapIO.plan(client, m, null);
         assertEquals(12, plan.changedBytes);
+        dev.quietAfterExit = true;
         DeviceMapIO.execute(client, m, plan, null);
         assertTrue(dev.writes >= 1);
+        // nothing was sent after 0x5003 (the fake throws if it was); wake it for the checks below
+        dev.quietAfterExit = false;
+        dev.quiet = false;
         PcvMap again = DeviceMapIO.read(client, null);
         assertArrayEquals(m.tables.get(0).block.data, again.tables.get(0).block.data);
         // nothing left to write
@@ -85,6 +89,9 @@ public class DeviceMapIOTest {
         // map writes are wrapped in edit mode, as MapWriter.Write does, with no config commit
         int enter = dev.commands.indexOf("5002"), exit = dev.commands.indexOf("5003");
         assertTrue(enter >= 0 && exit > enter);
+        // verified by reading back inside edit mode, after the last write
+        assertEquals("3", dev.commands.get(exit - 1));
+        assertTrue(dev.commands.lastIndexOf("4") < exit - 1);
         for (int i = 0; i < dev.commands.size(); i++) {
             if (dev.commands.get(i).equals("4")) assertTrue(i > enter && i < exit);
         }

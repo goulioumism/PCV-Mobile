@@ -1178,10 +1178,12 @@ public final class MainActivity extends Activity {
                     unbusy();
                     deviceMap = snapshot.copy();
                     selectTable(tableIdx);
+                    // The PCV stores the map after leaving edit mode and doesn't answer for a while,
+                    // so live data is not restarted here.
                     new AlertDialog.Builder(this).setTitle("Done")
-                            .setMessage("Written and verified by reading it back. Turn the ignition off and on before starting the engine.")
+                            .setMessage("Written and verified by reading it back. The PCV is now storing the map and won't answer for a few seconds. "
+                                    + "Turn the ignition off and on, reconnect, and use Read PCV to see the stored map before starting the engine.")
                             .setPositiveButton("OK", null).show();
-                    if (wasLive) startLive();
                 });
             } catch (IOException e) {
                 c.clearWriteWindows();

@@ -20,6 +20,9 @@ final class FakePcv implements PcvClient.Link {
     final List<String> commands = new ArrayList<>();
     int writes;
     boolean editMode;
+    /** Like the real PCV (log of 2026-12-08): after 0x5003 it stores the map and answers nothing for a while. */
+    boolean quietAfterExit;
+    boolean quiet;
     private final HidFrame.Assembler asm = new HidFrame.Assembler();
     PcvClient client;
     /** Channel sizes reported by this fake device (id -> size); 0 = not reported. */
@@ -88,6 +91,7 @@ final class FakePcv implements PcvClient.Link {
     public void send(byte[] report) throws IOException {
         HidFrame.Message m = asm.feed(report, report.length, 0);
         if (m == null) return;
+        if (quiet) throw new AssertionError("PCV contacted right after leaving edit mode: " + Integer.toHexString(m.command));
         commands.add(Integer.toHexString(m.command));
         byte[] reply = handle(m);
         // Reply travels through the real framing code, one 64-byte report at a time.
@@ -124,6 +128,7 @@ final class FakePcv implements PcvClient.Link {
                 return new byte[1];
             case Cmd.EXIT_EDIT_MODE:
                 editMode = false;
+                if (quietAfterExit) quiet = true;
                 return new byte[1];
             case Cmd.CLEAR_ERRORS:
             case Cmd.UPDATE_DEVICE:
