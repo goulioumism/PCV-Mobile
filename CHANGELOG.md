@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0 — 2026-12-08
+- Updates install over the previous version. Every build is now signed with one permanent key, supplied to CI as a repository secret and never stored in Git; before, each CI build had its own throwaway debug key. Uninstall once more to move from 1.3.x to 1.4.0; after that, updates install directly.
+- App icon: a gauge with a teal dial, red zone and amber needle on the app's dark panel. It is an adaptive icon with a monochrome layer for themed icons.
+
 ## 1.3.2 — 2026-12-08
 - Fixed "Write map failed: Timeout waiting for reply to command 0003". The write itself worked; the check after it failed. The app read the map back after leaving edit mode (0x5003), when the PCV is busy storing it and doesn't answer. It now reads back and compares while still in edit mode, as the official software does, then leaves edit mode and sends nothing more. Live data is no longer restarted right after a write.
 

@@ -23,6 +23,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.PCV_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.PCV_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KS_B64" ] && [ -n "$KS_PW" ]; then
+            printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/pcv-mobile.p12"
+            echo "PCV_KEYSTORE=$RUNNER_TEMP/pcv-mobile.p12" >> "$GITHUB_ENV"
+            echo "PCV_KEYSTORE_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "::warning::No signing key for pull requests; using a throwaway debug key."
+          else
+            echo "::error::Add the PCV_KEYSTORE_B64 and PCV_KEYSTORE_PASSWORD repository secrets. Without them the APK gets a throwaway key and won't install over the previous version."
+            exit 1
+          fi
       - name: Unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Build APK
@@ -33,7 +49,11 @@ jobs:
           version=$(grep -oP "versionName '\K[^']+" app/build.gradle)
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk "out/PCV-Mobile-v${version}-debug.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "out/PCV-Mobile-v${version}-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "out/PCV-Mobile-v${version}-debug.apk" | tee certs.txt
+          if [ -n "${PCV_KEYSTORE:-}" ]; then
+            # must be the permanent key (SHA-256 of the certificate), or updates won't install
+            grep -qi "75b178b4914ded3100f7789ba6f080fb2efb7c253fd6fb0112f292bea93c8842" certs.txt
+          fi
           (cd out && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

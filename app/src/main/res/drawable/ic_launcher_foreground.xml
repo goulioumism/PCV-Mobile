@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gauge: teal dial arc with a red zone, amber needle, light hub. Kept inside the 66dp safe circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M38.44,69.56A22,22 0 1,1 76,54"
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M76,54A22,22 0 0,1 69.56,69.56"
+        android:strokeColor="#F87171"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,54L64,36.68"
+        android:strokeColor="#FBBF24"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:fillColor="#E8EDF4"
+        android:pathData="M49,54a5,5 0 1,0 10,0a5,5 0 1,0 -10,0z" />
+</vector>

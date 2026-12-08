@@ -8,13 +8,34 @@ android {
         applicationId 'gr.pcvmobile'
         minSdk 26
         targetSdk 35
-        versionCode 132
-        versionName '1.3.2'
+        versionCode 140
+        versionName '1.4.0'
+    }
+
+    // One permanent key for every build, so a new APK installs over the old one.
+    // CI provides it from the PCV_KEYSTORE_B64 / PCV_KEYSTORE_PASSWORD secrets; the key
+    // itself is never in Git. Without it, Gradle's throwaway debug key is used.
+    def ksPath = System.getenv('PCV_KEYSTORE')
+    def haveKey = ksPath != null && file(ksPath).exists()
+    signingConfigs {
+        if (haveKey) {
+            shared {
+                storeFile file(ksPath)
+                storeType 'pkcs12'
+                storePassword System.getenv('PCV_KEYSTORE_PASSWORD')
+                keyAlias 'pcvmobile'
+                keyPassword System.getenv('PCV_KEYSTORE_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            if (haveKey) signingConfig signingConfigs.shared
+        }
         release {
             minifyEnabled false
+            if (haveKey) signingConfig signingConfigs.shared
         }
     }
 
