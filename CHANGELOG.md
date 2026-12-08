@@ -1,7 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-08
+- Removed **Trims from log…** again. Working out trims from a log now lives in the datalog viewer, which reads the Target AFR table from the .pvm. No protocol changes.
+
 ## 1.3.0 — 2026-12-08
-- New: **Trims from log…** on the Map tab. It works out fuel trims from a log recorded with AutoTune off, using the loaded map's Target AFR table. It uses only good samples: warm engine (600 s run time), AutoTune not correcting, valid AFR (10.5–18.0), at least 1000 rpm, no engine braking, and throttle and rpm steady from 300 ms before the sample until the AFR reading (100 ms sensor delay). It also skips samples where the Target AFR table has no target. A cell needs at least 10 samples, and trims are limited to ±20. The trims go into the AutoTune trim table for review; then use "Accept trims" and "Send to PCV" as before.
+- Added **Trims from log…** on the Map tab (removed again in 1.3.1).
 
 ## 1.2.0 — 2026-12-08
 Protocol fixes from the official PC5 driver code (unpacked from Power Core and read), checked against the capture.
