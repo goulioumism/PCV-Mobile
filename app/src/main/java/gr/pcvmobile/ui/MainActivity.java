@@ -188,6 +188,11 @@ public final class MainActivity extends Activity {
         @Override
         public void onReceive(Context c, Intent i) {
             UsbDevice d = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            if (d != null && !ACTION_USB_PERMISSION.equals(i.getAction())) {
+                log(String.format(Locale.US, "USB %s: %04X:%04X%s",
+                        UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction()) ? "attached" : "detached",
+                        d.getVendorId(), d.getProductId(), UsbHidLink.isPcv(d) ? " (PCV)" : ""));
+            }
             if (ACTION_USB_PERMISSION.equals(i.getAction())) {
                 if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null) connect(d);
                 else setStatus("USB permission denied", Ui.RED);
@@ -574,7 +579,35 @@ public final class MainActivity extends Activity {
             }
             return;
         }
-        setStatus("No PCV found. Check the OTG cable.", Ui.RED);
+        setStatus("No PCV found. Check the OTG cable. (Log tab lists the USB devices seen.)", Ui.RED);
+        logUsbDevices("Connect");
+    }
+
+    /**
+     * Diagnostic: every USB device Android reports, with its ids and interfaces, so a log shows
+     * whether the PCV is missing entirely or present under other ids (e.g. when it already had power).
+     */
+    private void logUsbDevices(String why) {
+        java.util.Collection<UsbDevice> all = usb.getDeviceList().values();
+        log(why + ": USB devices seen by the phone: " + all.size()
+                + (all.isEmpty() ? " (none: the phone sees nothing on the OTG port)" : ""));
+        for (UsbDevice d : all) {
+            StringBuilder b = new StringBuilder(String.format(Locale.US, "  %04X:%04X class %d",
+                    d.getVendorId(), d.getProductId(), d.getDeviceClass()));
+            try {
+                String name = d.getProductName(), maker = d.getManufacturerName();
+                if (maker != null) b.append(" \"").append(maker).append('"');
+                if (name != null) b.append(" \"").append(name).append('"');
+            } catch (RuntimeException ignored) {
+            }
+            b.append(", ").append(d.getInterfaceCount()).append(" interface(s)");
+            for (int i = 0; i < d.getInterfaceCount(); i++) {
+                android.hardware.usb.UsbInterface f = d.getInterface(i);
+                b.append(String.format(Locale.US, " [class %d, %d endpoints]", f.getInterfaceClass(), f.getEndpointCount()));
+            }
+            if (UsbHidLink.isPcv(d)) b.append("  <- PCV");
+            log(b.toString());
+        }
     }
 
     private void connect(UsbDevice d) {

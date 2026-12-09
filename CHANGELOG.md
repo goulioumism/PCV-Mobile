@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.2 — 2026-12-09
+- Diagnostic: when Connect finds no PCV, the Log tab lists every USB device the phone sees (ids, name, interfaces), and every USB attach/detach is logged. This is to find out why the PCV is not found when it already has power from the key.
+
 ## 1.6.1 — 2026-12-09
 - Connecting is quicker, which should help when connecting with the engine running. The app now starts live data first and reads the firmware/serial info afterwards, instead of waiting for those reads (which can time out while the engine runs) before showing anything. It also remembers which live channels the PCV answered last time and tries those in one request, instead of asking for every channel one by one.
 - The Log tab shows how long connecting took ("Live channels ready after … ms").

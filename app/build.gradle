@@ -8,8 +8,8 @@ android {
         applicationId 'gr.pcvmobile'
         minSdk 26
         targetSdk 35
-        versionCode 161
-        versionName '1.6.1'
+        versionCode 162
+        versionName '1.6.2'
     }
 
     // One permanent key for every build, so a new APK installs over the old one.
