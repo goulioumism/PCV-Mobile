@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0 — 2026-12-09
+- Recording survives a loose cable. Each recording is saved to Downloads/PCV Mobile on its own when you press Stop, and also when the PCV drops out (unplugged, or it stops answering for about 2 seconds). The app then keeps looking for the PCV and, when it is back, carries on recording into a new part file (pcv-<time>-part2.csv, …). Press Stop (waiting for PCV) to end it.
+- Rows are written to the phone every second, so if the app is killed only the last second is lost; anything left unsaved is copied to Downloads the next time the app starts.
+- Export CSV no longer fails on recordings over 4 MB.
+
 ## 1.5.0 — 2026-12-08
 - New: "Features" on the Device tab. It reads the accel pump, quick shifter, start-up fuel and map switch settings the PCV has, and lets you turn each one on or off and change the values the official software's pages offer:
   - accel pump: trigger, duration, fuel;

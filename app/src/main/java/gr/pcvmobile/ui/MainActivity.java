@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -13,8 +15,10 @@ import android.hardware.usb.UsbManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -50,10 +54,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.BufferedWriter;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -86,8 +92,15 @@ public final class MainActivity extends Activity {
     private volatile boolean liveRunning;
     private Thread liveThread;
     private volatile LiveSampler.Sample lastSample;
-    private FileWriter csv;
+    private Writer csv;
     private File csvFile;
+    private int csvRows;
+    /** The rider pressed Record and has not pressed Stop: keep recording across disconnects. */
+    private volatile boolean recWanted;
+    private volatile boolean connecting;
+    private String rideStamp;
+    private int ridePart;
+    private boolean permAsked;
 
     // map
     private PcvMap map;
@@ -139,9 +152,11 @@ public final class MainActivity extends Activity {
         IntentFilter f = new IntentFilter();
         f.addAction(ACTION_USB_PERMISSION);
         f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(usbReceiver, f);
         log("PCV Mobile " + versionName() + " started");
+        recoverRides();
         handleIntent(getIntent());
     }
 
@@ -161,6 +176,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         unregisterReceiver(usbReceiver);
+        recWanted = false;
+        main.removeCallbacks(reconnectTick);
         stopLive();
         disconnect("App closed");
         io.shutdownNow();
@@ -176,6 +193,8 @@ public final class MainActivity extends Activity {
                 else setStatus("USB permission denied", Ui.RED);
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction())) {
                 if (UsbHidLink.isPcv(d)) disconnect("PCV unplugged");
+            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction())) {
+                if (UsbHidLink.isPcv(d) && recWanted) reconnectTick.run();
             }
         }
     };
@@ -258,8 +277,12 @@ public final class MainActivity extends Activity {
         titles.addView(st);
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         connectBtn = Ui.button(this, "Connect", Style.PRIMARY, v -> {
-            if (client == null) findAndConnect();
-            else disconnect("Disconnected");
+            if (client == null && !recWanted) findAndConnect();
+            else {
+                recWanted = false;
+                main.removeCallbacks(reconnectTick);
+                disconnect("Disconnected");
+            }
         });
         header.addView(connectBtn, Ui.margins(this, -2, -2, 0, 10, 0, 0, 0));
         return header;
@@ -555,7 +578,8 @@ public final class MainActivity extends Activity {
     }
 
     private void connect(UsbDevice d) {
-        if (client != null) return;
+        if (client != null || connecting) return;
+        connecting = true;
         setStatus("Connecting…", Ui.AMBER);
         io.execute(() -> {
             try {
@@ -579,21 +603,56 @@ public final class MainActivity extends Activity {
                 List<String[]> info = readDeviceInfo(c);
                 sampler.probe(c, this::log);
                 main.post(() -> {
+                    connecting = false;
                     rebuildLiveViews();
                     connectBtn.setText("Disconnect");
                     Ui.styleButton(connectBtn, Style.OUTLINE);
                     setStatus("Connected · " + deviceSummary, Ui.GREEN);
                     showDeviceRows("", info);
+                    if (recWanted) {
+                        log("PCV back, recording again");
+                        startRecording();
+                    }
                 });
             } catch (Exception e) {
                 log("Connect failed: " + e.getMessage());
-                main.post(() -> disconnect("Connect failed: " + e.getMessage()));
+                main.post(() -> {
+                    connecting = false;
+                    disconnect("Connect failed: " + e.getMessage());
+                });
             }
         });
     }
 
+    /**
+     * While recording, look for the PCV every 3 s after it drops out (a loose cable) and reconnect,
+     * so the ride carries on in a new part file.
+     */
+    private final Runnable reconnectTick = new Runnable() {
+        @Override
+        public void run() {
+            main.removeCallbacks(this);
+            if (!recWanted || client != null) return;
+            if (!connecting) {
+                for (UsbDevice d : usb.getDeviceList().values()) {
+                    if (!UsbHidLink.isPcv(d)) continue;
+                    if (usb.hasPermission(d)) {
+                        connect(d);
+                    } else if (!permAsked) {
+                        permAsked = true;
+                        Intent i = new Intent(ACTION_USB_PERMISSION).setPackage(getPackageName());
+                        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                        usb.requestPermission(d, PendingIntent.getBroadcast(MainActivity.this, 0, i, flags));
+                    }
+                    break;
+                }
+            }
+            main.postDelayed(this, 3000);
+        }
+    };
+
     private void disconnect(String why) {
-        stopLive();
+        stopLive(recWanted);
         PcvClient c = client;
         UsbHidLink l = link;
         client = null;
@@ -603,11 +662,17 @@ public final class MainActivity extends Activity {
             new Thread(l::close).start();
         }
         if (connectBtn != null) {
-            connectBtn.setText("Connect");
-            Ui.styleButton(connectBtn, Style.PRIMARY);
+            connectBtn.setText(recWanted ? "Stop waiting" : "Connect");
+            Ui.styleButton(connectBtn, recWanted ? Style.OUTLINE : Style.PRIMARY);
         }
-        setStatus(why, why.startsWith("Connect failed") || why.contains("unplugged") ? Ui.RED : Ui.MUTED);
         log(why);
+        if (recWanted) {
+            setStatus(why + ". Ride saved; recording resumes when the PCV is back.", Ui.AMBER);
+            permAsked = false;
+            main.postDelayed(reconnectTick, 1500);
+        } else {
+            setStatus(why, why.startsWith("Connect failed") || why.contains("unplugged") ? Ui.RED : Ui.MUTED);
+        }
     }
 
     private PcvClient requireClient() {
@@ -772,6 +837,12 @@ public final class MainActivity extends Activity {
                     if (failures > 20) {
                         liveRunning = false;
                         main.post(() -> {
+                            if (recWanted && client == c) {
+                                // The link is open but the PCV stopped answering (cable glitch):
+                                // save the ride, drop the link and let the reconnect pick it up again.
+                                disconnect("PCV stopped answering");
+                                return;
+                            }
                             liveBtn.setText("Start live");
                             Ui.styleButton(liveBtn, Style.PRIMARY);
                             setStatus("Live data stopped: " + e.getMessage(), Ui.RED);
@@ -786,6 +857,11 @@ public final class MainActivity extends Activity {
     }
 
     private void stopLive() {
+        stopLive(false);
+    }
+
+    /** Stops live data and finishes any recording. keepRecording: the PCV dropped out, carry on when it is back. */
+    private void stopLive(boolean keepRecording) {
         liveRunning = false;
         if (liveThread != null) liveThread.interrupt();
         liveThread = null;
@@ -793,8 +869,24 @@ public final class MainActivity extends Activity {
             liveBtn.setText("Start live");
             Ui.styleButton(liveBtn, Style.PRIMARY);
         }
-        closeCsv();
-        if (recordBtn != null) {
+        if (!keepRecording) {
+            recWanted = false;
+            main.removeCallbacks(reconnectTick);
+        }
+        finishRecording();
+    }
+
+    private void updateRecordBtn() {
+        if (recordBtn == null) return;
+        if (csv != null) {
+            recordBtn.setText("■ Stop rec");
+            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.RED, dp(100), 0, 0), 0x33FFFFFF, dp(100)));
+            recordBtn.setTextColor(0xFF2A0707);
+        } else if (recWanted) {
+            recordBtn.setText("■ Stop (waiting for PCV)");
+            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.AMBER, dp(100), 0, 0), 0x33FFFFFF, dp(100)));
+            recordBtn.setTextColor(0xFF2A1D00);
+        } else {
             recordBtn.setText("● Record");
             Ui.styleButton(recordBtn, Style.TONAL);
         }
@@ -855,31 +947,57 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleRecord() {
-        if (csv != null) {
-            closeCsv();
-            recordBtn.setText("● Record");
-            Ui.styleButton(recordBtn, Style.TONAL);
-            toast("Recording saved: " + csvFile.getName());
+        if (csv != null || recWanted) {
+            recWanted = false;
+            main.removeCallbacks(reconnectTick);
+            finishRecording();
+            if (client == null && connectBtn != null) {
+                connectBtn.setText("Connect");
+                Ui.styleButton(connectBtn, Style.PRIMARY);
+                setStatus("Not connected", Ui.MUTED);
+            }
             return;
         }
+        if (requireClient() == null) return;
+        recWanted = true;
+        rideStamp = stamp();
+        ridePart = 0;
+        startRecording();
+    }
+
+    /** Opens a new part file for the current ride. Rows are flushed every second, so a crash loses at most that. */
+    private void startRecording() {
         if (!liveRunning) startLive();
-        if (!liveRunning) return;
+        if (!liveRunning) {
+            updateRecordBtn();
+            return;
+        }
         try {
-            File dir = new File(getExternalFilesDir(null), "logs");
-            //noinspection ResultOfMethodCallIgnored
-            dir.mkdirs();
-            csvFile = new File(dir, "pcv-" + stamp() + ".csv");
-            FileWriter w = new FileWriter(csvFile);
+            File dir = ridesDir();
+            ridePart++;
+            csvFile = new File(dir, "pcv-" + rideStamp + (ridePart > 1 ? "-part" + ridePart : "") + ".csv");
+            Writer w = new BufferedWriter(new FileWriter(csvFile));
             StringBuilder h = new StringBuilder("time_ms");
             for (LiveSampler.Active a : sampler.active()) h.append(',').append(a.def.name);
             w.write(h.append('\n').toString());
-            csv = w;
-            recordBtn.setText("■ Stop rec");
-            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.RED, dp(100), 0, 0), 0x33FFFFFF, dp(100)));
-            recordBtn.setTextColor(0xFF2A0707);
+            w.flush();
+            synchronized (this) {
+                csv = w;
+                csvRows = 0;
+            }
+            log("Recording to " + csvFile.getName());
         } catch (IOException e) {
+            recWanted = false;
             fail("Record", e);
         }
+        updateRecordBtn();
+    }
+
+    private File ridesDir() {
+        File dir = new File(getExternalFilesDir(null), "rides");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        return dir;
     }
 
     private synchronized void writeCsv(LiveSampler.Sample s) {
@@ -889,15 +1007,91 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < s.raw.length; i++) b.append(',').append(act.get(i).def.format(s.raw[i]));
         try {
             csv.write(b.append('\n').toString());
+            if (++csvRows % 10 == 0) csv.flush();
         } catch (IOException e) {
-            closeCsv();
+            log("Recording write failed: " + e.getMessage());
+            try { csv.close(); } catch (IOException ignored) { }
+            csv = null;
         }
     }
 
-    private synchronized void closeCsv() {
-        if (csv != null) {
-            try { csv.close(); } catch (IOException ignored) { }
-            csv = null;
+    /** Closes the open part file, if any, and copies it to Downloads/PCV Mobile. */
+    private void finishRecording() {
+        File f;
+        int rows;
+        synchronized (this) {
+            f = csv != null ? csvFile : null;
+            rows = csvRows;
+            if (csv != null) {
+                try { csv.close(); } catch (IOException ignored) { }
+                csv = null;
+            }
+        }
+        updateRecordBtn();
+        if (f == null) return;
+        if (rows == 0) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+            return;
+        }
+        exportRide(f);
+    }
+
+    private void exportRide(File f) {
+        new Thread(() -> {
+            try {
+                String where = saveToDownloads(f);
+                //noinspection ResultOfMethodCallIgnored
+                new File(f.getPath() + ".saved").createNewFile();
+                main.post(() -> {
+                    log("Ride saved to " + where);
+                    toast("Ride saved to " + where);
+                });
+            } catch (IOException e) {
+                main.post(() -> log("Could not save " + f.getName() + " to Downloads (" + e.getMessage()
+                        + "). It is kept in the app; use Export CSV."));
+            }
+        }, "ride-export").start();
+    }
+
+    private String saveToDownloads(File f) throws IOException {
+        if (Build.VERSION.SDK_INT < 29) throw new IOException("needs Android 10 or newer");
+        ContentResolver r = getContentResolver();
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
+        v.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/PCV Mobile");
+        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri u = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        if (u == null) throw new IOException("could not create the file");
+        try (OutputStream o = r.openOutputStream(u); InputStream in = new FileInputStream(f)) {
+            if (o == null) throw new IOException("could not open the file");
+            copy(in, o);
+        } catch (IOException e) {
+            r.delete(u, null, null);
+            throw e;
+        }
+        v.clear();
+        v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        r.update(u, v, null, null);
+        return "Downloads/PCV Mobile/" + f.getName();
+    }
+
+    private static void copy(InputStream in, OutputStream o) throws IOException {
+        byte[] b = new byte[16384];
+        int n;
+        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+    }
+
+    /** Rides left unsaved by a crash or the app being killed are saved to Downloads at the next start. */
+    private void recoverRides() {
+        File[] fs = ridesDir().listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (!f.getName().endsWith(".csv") || new File(f.getPath() + ".saved").exists()) continue;
+            if (f.length() < 200) continue;
+            log("Saving ride left over from last time: " + f.getName());
+            exportRide(f);
         }
     }
 
@@ -1614,7 +1808,11 @@ public final class MainActivity extends Activity {
                     toast("Log exported");
                     break;
                 case REQ_EXPORT_CSV:
-                    try (InputStream in = new FileInputStream(csvFile)) { writeUri(uri, readAll(in)); }
+                    try (InputStream in = new FileInputStream(csvFile);
+                         OutputStream o = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (o == null) throw new IOException("Cannot write file");
+                        copy(in, o);
+                    }
                     toast("CSV exported");
                     break;
                 case REQ_EXPORT_FRAM:

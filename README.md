@@ -4,7 +4,7 @@ Android USB-OTG companion for a Dynojet Power Commander V (built for a Yamaha FZ
 It is an independent client based on observed USB traffic, not affiliated with Dynojet.
 
 ## Features
-- **Live**: RPM, TPS, AFR, target AFR, AutoTune trim/correction, flags and more at 10 Hz; CSV recording and export.
+- **Live**: RPM, TPS, AFR, target AFR, AutoTune trim/correction, flags and more at 10 Hz; CSV recording, saved to Downloads/PCV Mobile automatically, and resumed in a new part file if the cable drops out.
 - **Map**: read the map from the PCV; open/save `.pvm` files (byte-compatible with the official software);
   heat-map editor with block selection, +/-1, +/-5, set, +/-%, smoothing, undo; live operating-point cursor;
   cells that differ from the PCV are shown in red; notes.
