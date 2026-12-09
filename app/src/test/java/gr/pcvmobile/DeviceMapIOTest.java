@@ -220,4 +220,30 @@ public class DeviceMapIOTest {
         assertEquals("-3.50", Channels.byId(Channels.TRIM1).format(x.raw[s.indexOf(Channels.TRIM1)]));
         assertEquals(0x90, x.raw[s.indexOf(Channels.SYSTEM_FLAGS)]);
     }
+
+    @Test
+    public void liveSamplerReusesRememberedChannels() throws IOException {
+        dev.channelValue[0x1C] = 5200;
+        dev.channelValue[0xC5] = 300;
+        LiveSampler s = new LiveSampler();
+        s.probe(client, null, new int[]{Channels.RPM, Channels.TPS});
+        assertEquals(2, s.active().size());
+        assertEquals(5200, s.poll(client).raw[s.indexOf(Channels.RPM)]);
+    }
+
+    @Test
+    public void liveSamplerProbesAgainWhenRememberedChannelsFail() throws IOException {
+        dev.channelValue[0x1C] = 3250;
+        dev.channelValue[0xC5] = 125;
+        dev.channelValue[0x7E] = -350 & 0xffff;
+        dev.channelValue[0x8F] = 0x90;
+        int missing = -1;
+        for (Channels.Def d : Channels.all()) {
+            if (dev.channelSize[d.id] == 0) { missing = d.id; break; }
+        }
+        LiveSampler s = new LiveSampler();
+        s.probe(client, null, new int[]{Channels.RPM, missing});
+        assertEquals(4, s.active().size());
+        assertEquals(3250, s.poll(client).raw[s.indexOf(Channels.RPM)]);
+    }
 }

@@ -599,20 +599,30 @@ public final class MainActivity extends Activity {
                 });
                 link = holder[0];
                 client = c;
+                long t0 = System.currentTimeMillis();
                 log("USB link open");
-                List<String[]> info = readDeviceInfo(c);
-                sampler.probe(c, this::log);
+                // Live channels first, so live data and recording start at once. The device info
+                // reads come after: with the engine running they can be slow to answer.
+                sampler.probe(c, this::log, rememberedChannels());
+                if (!sampler.active().isEmpty()) rememberChannels(sampler.ids());
+                log("Live channels ready after " + (System.currentTimeMillis() - t0) + " ms");
                 main.post(() -> {
                     connecting = false;
                     rebuildLiveViews();
                     connectBtn.setText("Disconnect");
                     Ui.styleButton(connectBtn, Style.OUTLINE);
-                    setStatus("Connected · " + deviceSummary, Ui.GREEN);
-                    showDeviceRows("", info);
+                    setStatus("Connected", Ui.GREEN);
                     if (recWanted) {
                         log("PCV back, recording again");
                         startRecording();
                     }
+                });
+                List<String[]> info = readDeviceInfo(c);
+                log("Device info read after " + (System.currentTimeMillis() - t0) + " ms");
+                main.post(() -> {
+                    if (client != c) return;
+                    setStatus("Connected · " + deviceSummary, Ui.GREEN);
+                    showDeviceRows("", info);
                 });
             } catch (Exception e) {
                 log("Connect failed: " + e.getMessage());
@@ -650,6 +660,25 @@ public final class MainActivity extends Activity {
             main.postDelayed(this, 3000);
         }
     };
+
+    private int[] rememberedChannels() {
+        String s = getSharedPreferences("pcv", MODE_PRIVATE).getString("channels", "");
+        if (s.isEmpty()) return null;
+        try {
+            String[] p = s.split(",");
+            int[] out = new int[p.length];
+            for (int i = 0; i < p.length; i++) out[i] = Integer.parseInt(p[i]);
+            return out;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private void rememberChannels(int[] ids) {
+        StringBuilder b = new StringBuilder();
+        for (int id : ids) b.append(b.length() == 0 ? "" : ",").append(id);
+        getSharedPreferences("pcv", MODE_PRIVATE).edit().putString("channels", b.toString()).apply();
+    }
 
     private void disconnect(String why) {
         stopLive(recWanted);
@@ -733,6 +762,7 @@ public final class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 sampler.probe(c, this::log);
+                if (!sampler.active().isEmpty()) rememberChannels(sampler.ids());
                 List<String[]> rows = new ArrayList<>();
                 for (LiveSampler.Active a : sampler.active()) {
                     rows.add(new String[]{String.format(Locale.US, "%02X  %s", a.def.id, a.def.label),

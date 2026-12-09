@@ -77,6 +77,35 @@ public final class LiveSampler {
         set(ok);
     }
 
+    /**
+     * Tries the channel set that answered last time first: one request instead of a full probe,
+     * so reconnecting (for example with the engine running, after a loose cable) is quick.
+     * Falls back to {@link #probe(PcvClient, PcvClient.Log)} when it does not answer.
+     */
+    public void probe(PcvClient c, PcvClient.Log log, int[] remembered) throws IOException {
+        if (remembered != null && remembered.length > 0) {
+            List<Active> l = new ArrayList<>();
+            for (int id : remembered) {
+                Channels.Def d = Channels.byId(id);
+                if (d != null) l.add(new Active(d, d.nominalSize));
+            }
+            if (!l.isEmpty()) {
+                set(l);
+                try {
+                    poll(c);
+                    if (log != null) log.log("Live channels: the " + l.size() + " from last time answered");
+                    return;
+                } catch (IOException e) {
+                    if (log != null) log.log("Live channels from last time did not answer (" + e.getMessage() + "); probing again");
+                }
+            }
+        }
+        probe(c, log);
+    }
+
+    /** Ids of the channels in use, in order. */
+    public int[] ids() { return ids.clone(); }
+
     /** Use a known channel set without probing (used by tests). */
     public void set(List<Active> l) {
         active = Collections.unmodifiableList(new ArrayList<>(l));

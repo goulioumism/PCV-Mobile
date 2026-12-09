@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1 — 2026-12-09
+- Connecting is quicker, which should help when connecting with the engine running. The app now starts live data first and reads the firmware/serial info afterwards, instead of waiting for those reads (which can time out while the engine runs) before showing anything. It also remembers which live channels the PCV answered last time and tries those in one request, instead of asking for every channel one by one.
+- The Log tab shows how long connecting took ("Live channels ready after … ms").
+
 ## 1.6.0 — 2026-12-09
 - Recording survives a loose cable. Each recording is saved to Downloads/PCV Mobile on its own when you press Stop, and also when the PCV drops out (unplugged, or it stops answering for about 2 seconds). The app then keeps looking for the PCV and, when it is back, carries on recording into a new part file (pcv-<time>-part2.csv, …). Press Stop (waiting for PCV) to end it.
 - Rows are written to the phone every second, so if the app is killed only the last second is lost; anything left unsaved is copied to Downloads the next time the app starts.
