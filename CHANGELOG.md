@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.3 — 2026-12-19
+- New app icon: bold slanted black "PCV" with a red lightning bolt through the V, on white (an original design). Themed icons use the same shapes.
+
 ## 1.8.2 — 2026-12-19
 - Fixed: Send to PCV wrote and verified the map but then showed an error. After the write the app tells the PCV to leave edit mode; the PCV starts storing the map and often doesn't answer that, so the app waited, sent it again and reported a timeout. Now it is sent once, the app waits up to 3 seconds, and no answer after a verified write counts as success (the Log tab notes it). A reply other than OK is still an error.
 

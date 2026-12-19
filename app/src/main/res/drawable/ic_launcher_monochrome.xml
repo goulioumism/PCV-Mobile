@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer: the same shapes in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M30.28,41.53 L40.60,41.53 L43.28,44.97 L41.96,50.99 L37.76,54.43 L32.60,54.43 L30.52,63.89 L25.36,63.89Z M34.50,45.83 L37.94,45.83 L36.99,50.13 L33.55,50.13Z M50.06,41.53 L60.38,41.53 L59.25,46.69 L50.65,46.69 L48.00,58.73 L56.60,58.73 L55.46,63.89 L45.14,63.89 L42.46,60.45 L45.86,44.97Z M62.10,41.53 L67.69,41.53 L67.00,54.43 L71.99,41.53 L77.58,41.53 L67.50,63.89 L62.34,63.89Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M75.76,38.09 L82.64,38.09 L75.64,48.41 L80.37,48.41 L63.60,69.91 L69.63,56.15 L65.76,56.15Z" />
+</vector>
