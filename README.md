@@ -1,4 +1,4 @@
-﻿# PCV Mobile
+# PCV Mobile
 
 Android USB-OTG companion for a Dynojet Power Commander V (built for a Yamaha FZ8, firmware 0.1.8.5).
 It is an independent client based on observed USB traffic, not affiliated with Dynojet.
@@ -9,6 +9,7 @@ It is an independent client based on observed USB traffic, not affiliated with D
   heat-map editor with block selection, +/-1, +/-5, set, +/-%, smoothing, undo; live operating-point cursor;
   cells that differ from the PCV are shown in red; notes.
 - **AutoTune**: accept trims (adds the trim table into fuel and clears it), reset trims.
+- **Tune from rides** (Map tab): pick recorded rides, work out per-cell fuel trims against the map's target AFR (each cylinder from its own AFR sensor), preview them, and apply them to the map in the app; then Save or Send to PCV. Settings: sample filter, min samples, max trim, skip warm-up, AFR delay (measured from throttle snaps, or fixed).
 - **Features** (Device tab): accel pump, quick shifter, start-up fuel and map switch settings, on/off and values.
 - **Send to PCV**: writes only the changed table cells, after an automatic backup of the current PCV map,
   with the engine off, then reads everything back to verify.

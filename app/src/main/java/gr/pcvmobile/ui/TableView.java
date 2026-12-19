@@ -28,6 +28,8 @@ public final class TableView extends View {
 
     private PcvMap.Table table;
     private PcvMap.Table compare; // optional: highlight cells that differ from this
+    private boolean[] blank;
+    private boolean readOnly;
     private final Paint cell = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint head = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -107,6 +109,18 @@ public final class TableView extends View {
         invalidate();
     }
 
+    /** Optional: cells to draw empty (row * cols + col), e.g. where a result has no data. */
+    public void setBlank(boolean[] b) {
+        blank = b;
+        invalidate();
+    }
+
+    /** A view-only table: no selection, touches go to the parent (e.g. to scroll). */
+    public void setReadOnly(boolean ro) {
+        readOnly = ro;
+        invalidate();
+    }
+
     public PcvMap.Table table() { return table; }
 
     /** Live operating point, as fractional row/column indexes (-1 = hide). */
@@ -159,6 +173,7 @@ public final class TableView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (readOnly) return false;
         gestures.onTouchEvent(e);
         if (dragging) {
             if (e.getAction() == MotionEvent.ACTION_MOVE) {
@@ -182,6 +197,7 @@ public final class TableView extends View {
             for (int c = 0; c < table.cols(); c++) {
                 double v = table.value(r, c);
                 if (table.kind() == PcvMap.Kind.TARGET_AFR && v == 0) continue;
+                if (isBlank(r, c)) continue;
                 lo = Math.min(lo, v);
                 hi = Math.max(hi, v);
             }
@@ -199,6 +215,11 @@ public final class TableView extends View {
                 double v = table.value(r, c);
                 float x = hw + c * cw;
                 rect.set(x + g / 2, y + g / 2, x + cw - g / 2, y + ch - g / 2);
+                if (isBlank(r, c)) {
+                    cell.setColor(Ui.SURFACE2);
+                    cv.drawRoundRect(rect, radius, radius, cell);
+                    continue;
+                }
                 cell.setColor(colour(v, lo, hi));
                 cv.drawRoundRect(rect, radius, radius, cell);
                 boolean changed = compare != null && compare.raw(r, c) != table.raw(r, c);
@@ -208,6 +229,7 @@ public final class TableView extends View {
                 if (changed) cv.drawCircle(rect.right - 4 * density, rect.top + 4 * density, 2.2f * density, dot);
             }
         }
+        if (readOnly) return;
         rect.set(hw + selC0 * cw, hh + selR0 * ch, hw + (selC1 + 1) * cw, hh + (selR1 + 1) * ch);
         cv.drawRoundRect(rect, radius, radius, selFill);
         cv.drawRoundRect(rect, radius, radius, sel);
@@ -216,6 +238,11 @@ public final class TableView extends View {
             rect.set(hw + c * cw, hh + r * ch, hw + (c + 1) * cw, hh + (r + 1) * ch);
             cv.drawRoundRect(rect, radius, radius, live);
         }
+    }
+
+    private boolean isBlank(int r, int c) {
+        int q = r * table.cols() + c;
+        return blank != null && q < blank.length && blank[q];
     }
 
     private int colour(double v, double lo, double hi) {

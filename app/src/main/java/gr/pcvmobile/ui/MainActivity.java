@@ -4,6 +4,11 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import android.widget.SeekBar;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -48,7 +53,14 @@ import gr.pcvmobile.pcv.Channels;
 import gr.pcvmobile.pcv.LiveSampler;
 import gr.pcvmobile.pcv.PcvClient;
 import gr.pcvmobile.proto.HidFrame;
+import gr.pcvmobile.tune.RideLog;
+import gr.pcvmobile.tune.Tuner;
 import gr.pcvmobile.usb.UsbHidLink;
+
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -76,7 +88,7 @@ import static gr.pcvmobile.ui.Ui.Style;
 public final class MainActivity extends Activity {
 
     private static final String ACTION_USB_PERMISSION = "gr.pcvmobile.USB_PERMISSION";
-    private static final int REQ_OPEN_PVM = 1, REQ_SAVE_PVM = 2, REQ_EXPORT_LOG = 3, REQ_EXPORT_CSV = 4, REQ_EXPORT_FRAM = 5;
+    private static final int REQ_OPEN_PVM = 1, REQ_SAVE_PVM = 2, REQ_EXPORT_LOG = 3, REQ_EXPORT_CSV = 4, REQ_EXPORT_FRAM = 5, REQ_TUNE_CSV = 6;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -109,6 +121,11 @@ public final class MainActivity extends Activity {
     /** Each undo step = list of (block, previous bytes). */
     private final Deque<List<Object[]>> undo = new ArrayDeque<>();
     private byte[] pendingFramDump;
+    /** The map as it was before the last Tune, to mark changed cells when there is no PCV map to compare with. */
+    private PcvMap tuneBase;
+    /** Rides picked for Tune: display name -> app file or document Uri. Kept for this session. */
+    private final Map<String, Object> tuneRides = new LinkedHashMap<>();
+    private final java.util.Set<String> tuneChecked = new java.util.HashSet<>();
 
     // ui
     private LinearLayout header, nav;
@@ -417,6 +434,7 @@ public final class MainActivity extends Activity {
         actions.addView(Ui.button(this, "Read PCV", Style.PRIMARY, v -> readMapFromDevice()));
         actions.addView(Ui.button(this, "Open", Style.TONAL, v -> openPvm()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "Save", Style.TONAL, v -> savePvm()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
+        actions.addView(Ui.button(this, "Tune from rides", Style.TONAL, v -> openTune()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "Send to PCV", Style.WARN, v -> sendMapToDevice()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         actions.addView(Ui.button(this, "Notes", Style.OUTLINE, v -> editNotes()), Ui.margins(this, -2, -2, 0, 8, 0, 0, 0));
         HorizontalScrollView hs = hscroll(actions);
@@ -1171,6 +1189,7 @@ public final class MainActivity extends Activity {
     private void setMap(PcvMap m, String source) {
         map = m;
         map.sourceName = source;
+        tuneBase = null;
         undo.clear();
         tableChips.removeAllViews();
         chipButtons.clear();
@@ -1209,8 +1228,9 @@ public final class MainActivity extends Activity {
         }
         tableView.setTable(t);
         PcvMap.Table cmp = null;
-        if (deviceMap != null) {
-            for (PcvMap.Table d : deviceMap.tables) if (d.id == t.id && d.cells() == t.cells()) cmp = d;
+        PcvMap ref = deviceMap != null ? deviceMap : tuneBase;
+        if (ref != null) {
+            for (PcvMap.Table d : ref.tables) if (d.id == t.id && d.cells() == t.cells()) cmp = d;
         }
         tableView.setCompare(cmp);
         List<PcvMap.Table> sh = map.tablesUsing(t.block);
@@ -1219,7 +1239,7 @@ public final class MainActivity extends Activity {
         StringBuilder info = new StringBuilder(String.format(Locale.US, "%d × %d cells · %s by %s · values in %s",
                 t.rows(), t.cols(), t.y.name(), t.x.name(), t.unit()));
         if (sh.size() > 1) info.append("\nShared by ").append(sh.size()).append(" tables in the PCV: editing this edits all of them.");
-        if (cmp != null) info.append("\nAmber values differ from what is in the PCV.");
+        if (cmp != null) info.append(deviceMap != null ? "\nAmber values differ from what is in the PCV." : "\nAmber values were changed by Tune from rides.");
         mapInfo.setText(info.toString());
         updateSelInfo();
         if (lastSample != null) updateLiveCursor(lastSample);
@@ -1826,6 +1846,384 @@ public final class MainActivity extends Activity {
         });
     }
 
+    // ------------------------------------------------------------ tune from rides
+
+    private Tuner.Settings tuneSettings() {
+        SharedPreferences p = getSharedPreferences("tune", MODE_PRIVATE);
+        Tuner.Settings s = new Tuner.Settings();
+        try {
+            s.filter = Tuner.Filter.valueOf(p.getString("filter", s.filter.name()));
+        } catch (IllegalArgumentException ignored) { }
+        s.minSamples = p.getInt("minSamples", s.minSamples);
+        s.maxTrim = p.getInt("maxTrim", s.maxTrim);
+        s.skipWarmUp = p.getBoolean("skipWarmUp", s.skipWarmUp);
+        s.autoDelay = p.getBoolean("autoDelay", s.autoDelay);
+        s.fixedDelay = p.getFloat("fixedDelay", (float) s.fixedDelay);
+        return s;
+    }
+
+    private void saveTuneSettings(Tuner.Settings s) {
+        getSharedPreferences("tune", MODE_PRIVATE).edit()
+                .putString("filter", s.filter.name())
+                .putInt("minSamples", s.minSamples)
+                .putInt("maxTrim", s.maxTrim)
+                .putBoolean("skipWarmUp", s.skipWarmUp)
+                .putBoolean("autoDelay", s.autoDelay)
+                .putFloat("fixedDelay", (float) s.fixedDelay)
+                .apply();
+    }
+
+    /** Files picked this session first, then the app's own rides, newest first. */
+    private void refreshTuneRides() {
+        Map<String, Object> picked = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : tuneRides.entrySet()) if (e.getValue() instanceof Uri) picked.put(e.getKey(), e.getValue());
+        tuneRides.clear();
+        tuneRides.putAll(picked);
+        File[] fs = ridesDir().listFiles();
+        List<File> files = new ArrayList<>();
+        if (fs != null) for (File f : fs) if (f.getName().endsWith(".csv") && f.length() > 0) files.add(f);
+        files.sort((a, b) -> b.getName().compareTo(a.getName()));
+        for (int i = 0; i < files.size() && i < 60; i++) tuneRides.putIfAbsent(files.get(i).getName(), files.get(i));
+    }
+
+    private void openTune() {
+        if (map == null) {
+            new AlertDialog.Builder(this).setTitle("Tune from rides")
+                    .setMessage("First load the map that was in the PCV when you recorded the rides: Read PCV, or Open its .pvm file.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        refreshTuneRides();
+        Tuner.Settings s = tuneSettings();
+        AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(22), dp(6), dp(22), dp(8));
+        col.addView(Ui.text(this, "Tick the rides recorded with this map in the PCV. The trims go into the map here in the app; you then Save it or Send it to the PCV.", 13, Ui.MUTED));
+
+        col.addView(Ui.caption(this, "Rides"), Ui.margins(this, -2, -2, 0, 0, 16, 0, 2));
+        if (tuneRides.isEmpty()) {
+            col.addView(Ui.text(this, "No rides yet. Record one on the Live tab, or add CSV files.", 14, Ui.TEXT));
+        }
+        for (Map.Entry<String, Object> e : tuneRides.entrySet()) {
+            String name = e.getKey();
+            String size = e.getValue() instanceof File ? "  ·  " + sizeText(((File) e.getValue()).length()) : "  ·  added file";
+            CheckBox cb = check(name + size, tuneChecked.contains(name));
+            cb.setOnCheckedChangeListener((v, on) -> {
+                if (on) tuneChecked.add(name);
+                else tuneChecked.remove(name);
+            });
+            col.addView(cb);
+        }
+        LinearLayout addRow = Ui.row(this);
+        addRow.addView(Ui.button(this, "Add CSV files…", Style.OUTLINE, v -> {
+            saveTuneSettings(s);
+            if (dlg[0] != null) dlg[0].dismiss();
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(i, REQ_TUNE_CSV);
+        }));
+        col.addView(addRow, Ui.margins(this, -2, -2, 0, 0, 6, 0, 0));
+
+        col.addView(Ui.caption(this, "Sample filter"), Ui.margins(this, -2, -2, 0, 0, 18, 0, 6));
+        Tuner.Filter[] filters = Tuner.Filter.values();
+        col.addView(hscroll(chipGroup(new String[]{"Strict", "Normal", "Loose"}, s.filter.ordinal(), k -> s.filter = filters[k])));
+        col.addView(Ui.text(this, "Strict: throttle and rpm steady until the AFR reading. Loose: more samples, less exact.", 12, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+
+        TextView minL = Ui.caption(this, "Min samples per cell: " + s.minSamples);
+        col.addView(minL, Ui.margins(this, -2, -2, 0, 0, 18, 0, 0));
+        SeekBar minB = new SeekBar(this);
+        minB.setMax(38);
+        minB.setProgress(Math.max(0, Math.min(38, s.minSamples - 2)));
+        minB.setOnSeekBarChangeListener(seek(p -> {
+            s.minSamples = p + 2;
+            minL.setText(("Min samples per cell: " + s.minSamples).toUpperCase(Locale.ROOT));
+        }));
+        col.addView(minB);
+
+        col.addView(Ui.caption(this, "Max trim"), Ui.margins(this, -2, -2, 0, 0, 14, 0, 6));
+        int[] caps = {5, 10, 15, 20, 25};
+        int capIdx = 3;
+        for (int i = 0; i < caps.length; i++) if (caps[i] == s.maxTrim) capIdx = i;
+        col.addView(hscroll(chipGroup(new String[]{"±5 %", "±10 %", "±15 %", "±20 %", "±25 %"}, capIdx, k -> s.maxTrim = caps[k])));
+
+        CheckBox warm = check("Skip warm-up (first 10 minutes of running, added up across short stops). Untick if the engine was already warm.", s.skipWarmUp);
+        warm.setOnCheckedChangeListener((v, on) -> s.skipWarmUp = on);
+        col.addView(warm, Ui.margins(this, -1, -2, 0, 0, 14, 0, 0));
+
+        col.addView(Ui.caption(this, "AFR delay"), Ui.margins(this, -2, -2, 0, 0, 14, 0, 6));
+        TextView fixL = Ui.text(this, "", 13, Ui.TEXT);
+        SeekBar fixB = new SeekBar(this);
+        fixB.setMax(40);
+        fixB.setProgress((int) Math.round(s.fixedDelay / 0.02));
+        Runnable fixShow = () -> {
+            fixL.setText(String.format(Locale.US, "Fixed delay %.2f s", s.fixedDelay));
+            fixL.setVisibility(s.autoDelay ? View.GONE : View.VISIBLE);
+            fixB.setVisibility(s.autoDelay ? View.GONE : View.VISIBLE);
+        };
+        fixB.setOnSeekBarChangeListener(seek(p -> {
+            s.fixedDelay = p * 0.02;
+            fixShow.run();
+        }));
+        col.addView(hscroll(chipGroup(new String[]{"Auto (measured from the rides)", "Fixed"}, s.autoDelay ? 0 : 1, k -> {
+            s.autoDelay = k == 0;
+            fixShow.run();
+        })));
+        col.addView(fixL, Ui.margins(this, -2, -2, 0, 0, 8, 0, 0));
+        col.addView(fixB);
+        fixShow.run();
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        dlg[0] = new AlertDialog.Builder(this).setTitle("Tune from rides").setView(sv)
+                .setPositiveButton("Calculate", null)
+                .setNegativeButton("Cancel", (d, w) -> saveTuneSettings(s))
+                .show();
+        dlg[0].getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<String> names = new ArrayList<>();
+            List<Object> srcs = new ArrayList<>();
+            for (Map.Entry<String, Object> e : tuneRides.entrySet()) {
+                if (tuneChecked.contains(e.getKey())) {
+                    names.add(e.getKey());
+                    srcs.add(e.getValue());
+                }
+            }
+            if (names.isEmpty()) {
+                toast("Tick at least one ride");
+                return;
+            }
+            saveTuneSettings(s);
+            dlg[0].dismiss();
+            runTune(names, srcs, s);
+        });
+    }
+
+    private interface IntPick {
+        void pick(int k);
+    }
+
+    /** A row of chips with one selected. */
+    private LinearLayout chipGroup(String[] labels, int selected, IntPick onPick) {
+        LinearLayout row = Ui.row(this);
+        List<Button> bs = new ArrayList<>();
+        for (int i = 0; i < labels.length; i++) {
+            final int k = i;
+            Button b = Ui.button(this, labels[i], i == selected ? Style.CHIP_ON : Style.CHIP, v -> {
+                for (int j = 0; j < bs.size(); j++) Ui.styleButton(bs.get(j), j == k ? Style.CHIP_ON : Style.CHIP);
+                onPick.pick(k);
+            });
+            bs.add(b);
+        }
+        addChips(row, bs.toArray(new View[0]));
+        return row;
+    }
+
+    private static SeekBar.OnSeekBarChangeListener seek(IntPick onChange) {
+        return new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int p, boolean fromUser) { onChange.pick(p); }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) { }
+        };
+    }
+
+    private static String sizeText(long bytes) {
+        if (bytes >= 1 << 20) return String.format(Locale.US, "%.1f MB", bytes / 1048576.0);
+        return Math.max(1, bytes / 1024) + " KB";
+    }
+
+    private void addTuneDocuments(Intent data) {
+        List<Uri> uris = new ArrayList<>();
+        ClipData cd = data.getClipData();
+        if (cd != null) for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
+        else if (data.getData() != null) uris.add(data.getData());
+        for (Uri u : uris) {
+            String name = displayName(u);
+            if (!name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
+                toast(name + " is not a .csv ride log");
+                continue;
+            }
+            tuneRides.remove(name);
+            tuneRides.put(name, u);
+            tuneChecked.add(name);
+        }
+    }
+
+    private String displayName(Uri u) {
+        try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (RuntimeException ignored) { }
+        return nameOf(u);
+    }
+
+    private Reader openRide(Object src) throws IOException {
+        InputStream in = src instanceof File ? new FileInputStream((File) src) : getContentResolver().openInputStream((Uri) src);
+        if (in == null) throw new IOException("Cannot open the file");
+        return new InputStreamReader(in, StandardCharsets.UTF_8);
+    }
+
+    private void runTune(List<String> names, List<Object> srcs, Tuner.Settings s) {
+        PcvMap m = map;
+        busy("Reading rides…");
+        io.execute(() -> {
+            try {
+                List<RideLog> logs = new ArrayList<>();
+                for (int i = 0; i < names.size(); i++) {
+                    busyText("Reading " + names.get(i) + "…");
+                    try (Reader r = openRide(srcs.get(i))) {
+                        logs.add(RideLog.parse(names.get(i), r));
+                    }
+                }
+                // In the order they were recorded, so the warm-up time adds up across stops.
+                logs.sort((a, b) -> {
+                    double ta = a.parts.get(0).abs, tb = b.parts.get(0).abs;
+                    if (!Double.isNaN(ta) && !Double.isNaN(tb)) return Double.compare(ta, tb);
+                    return a.parts.get(0).name.compareTo(b.parts.get(0).name);
+                });
+                busyText("Working out the trims…");
+                RideLog ride = RideLog.merge(logs);
+                Tuner.Result res = Tuner.run(ride, m, s);
+                StringBuilder l = new StringBuilder(String.format(Locale.US, "Tune from rides: %d ride(s), %.1f min, filter %s, min %d, max ±%d %%, skip warm-up %s, delay %s",
+                        logs.size(), ride.duration() / 60, s.filter, s.minSamples, s.maxTrim, s.skipWarmUp,
+                        s.autoDelay && res.delay != null ? String.format(Locale.US, "auto (%.3f + %.3f×1000/rpm, %d snaps)", res.delay.a, res.delay.b, res.delay.n)
+                                : String.format(Locale.US, "fixed %.2f s", s.fixedDelay)));
+                for (Tuner.TableResult t : res.tables) {
+                    l.append("\n  ").append(t.label()).append(": ")
+                            .append(t.error != null ? t.error : String.format(Locale.US, "AFR %d, %d good samples, %d trims, %d limited", t.sensor + 1, t.used, t.trimmed, t.capped));
+                }
+                log(l.toString());
+                main.post(() -> {
+                    unbusy();
+                    if (map == m) showTuneResult(res, ride, s, m);
+                });
+            } catch (IOException | RuntimeException e) {
+                fail("Tune from rides", e);
+            }
+        });
+    }
+
+    private void showTuneResult(Tuner.Result res, RideLog ride, Tuner.Settings s, PcvMap m) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(18), dp(6), dp(18), dp(8));
+        int rides = ride.parts.size();
+        StringBuilder top = new StringBuilder(String.format(Locale.US, "%d ride%s, %.1f minutes. ", rides, rides == 1 ? "" : "s", (ride.duration() - RideLog.GAP * (rides - 1)) / 60));
+        if (s.autoDelay && res.delay != null) {
+            Tuner.DelayFit f = res.delay;
+            top.append(String.format(Locale.US, "AFR delay measured from %d throttle snaps: ", f.n));
+            if (f.b > 0) {
+                List<String> pts = new ArrayList<>();
+                for (int r : new int[]{1500, 2000, 3000, 4000, 6000, 8000, 10000}) {
+                    if (r >= f.rmin * 0.8 && r <= f.rmax * 1.25) pts.add(String.format(Locale.US, "%.2f s at %,d", f.at(r), r));
+                }
+                if (pts.isEmpty()) pts.add(String.format(Locale.US, "%.2f s at %,d", f.at(f.rmin), Math.round(f.rmin / 100) * 100));
+                top.append(TextUtils.join(", ", pts)).append(" rpm.");
+            } else {
+                top.append(String.format(Locale.US, "%.2f s at every rpm.", f.a));
+            }
+        } else if (s.autoDelay) {
+            top.append(String.format(Locale.US, "Only %d usable throttle snaps (4 are needed), so the fixed delay of %.2f s is used.", res.snaps, s.fixedDelay));
+        } else {
+            top.append(String.format(Locale.US, "Fixed AFR delay of %.2f s.", s.fixedDelay));
+        }
+        col.addView(Ui.text(this, top.toString(), 13, Ui.MUTED));
+
+        for (Tuner.TableResult t : res.tables) {
+            col.addView(Ui.caption(this, t.label()), Ui.margins(this, -2, -2, 0, 0, 18, 0, 4));
+            if (t.error != null) {
+                col.addView(Ui.text(this, t.error, 14, Ui.RED));
+                continue;
+            }
+            StringBuilder b = new StringBuilder(String.format(Locale.US, "Checked against AFR %d. %,d of %,d samples are good. %d cell%s get a trim",
+                    t.sensor + 1, t.used, ride.n, t.trimmed, t.trimmed == 1 ? "" : "s"));
+            if (t.capped > 0) b.append(String.format(Locale.US, ", %d limited to ±%d %%", t.capped, s.maxTrim));
+            b.append('.');
+            if (t.thin > 0) b.append(String.format(Locale.US, " %d more have fewer than %d good samples (empty).", t.thin, s.minSamples));
+            col.addView(Ui.text(this, b.toString(), 14, Ui.TEXT));
+            Integer at = t.leftOut.get("AutoTune correcting");
+            if (at != null && at > t.used) {
+                col.addView(Ui.text(this, "AutoTune was correcting in these rides, so those samples are left out: record with AutoTune off.", 13, Ui.AMBER), Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+            }
+            List<Map.Entry<String, Integer>> why = new ArrayList<>(t.leftOut.entrySet());
+            why.sort((x, y) -> y.getValue() - x.getValue());
+            List<String> parts = new ArrayList<>();
+            for (int i = 0; i < why.size() && i < 4; i++) parts.add(String.format(Locale.US, "%s %,d", why.get(i).getKey(), why.get(i).getValue()));
+            if (!parts.isEmpty()) col.addView(Ui.text(this, "Left out: " + TextUtils.join(" · ", parts), 12, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+            View preview = trimPreview(t);
+            if (preview != null) col.addView(preview, Ui.margins(this, -1, -2, 0, 0, 8, 0, 0));
+            else col.addView(Ui.text(this, "No cell has enough good samples. Lower Min samples, try Loose, or untick Skip warm-up if the engine was warm.", 13, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 6, 0, 0));
+        }
+        col.addView(Ui.text(this, "Numbers are the change in fuel %: orange adds fuel (was lean), blue takes fuel away (was rich).", 12, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 14, 0, 0));
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        int n = res.trimmed();
+        AlertDialog.Builder bd = new AlertDialog.Builder(this).setTitle(n > 0 ? n + " trims" : "No trims").setView(sv)
+                .setNeutralButton("Settings", (d, w) -> openTune())
+                .setNegativeButton("Close", null);
+        if (n > 0) bd.setPositiveButton("Apply to map", (d, w) -> applyTune(res, m));
+        bd.show();
+    }
+
+    /** The trims of one table as a view-only grid, cropped to the rows that have any. */
+    private View trimPreview(Tuner.TableResult t) {
+        PcvMap.Table ft = t.table;
+        int C = ft.cols(), r0 = -1, r1 = -1;
+        for (int q = 0; q < t.cells.length; q++) {
+            if (t.cells[q] == null) continue;
+            if (r0 < 0) r0 = q / C;
+            r1 = q / C;
+        }
+        if (r0 < 0) return null;
+        int R = r1 - r0 + 1;
+        byte[] yr = new byte[PcvMap.AXIS_RECORD];
+        yr[0] = (byte) R;
+        yr[1] = ft.y.raw[1];
+        System.arraycopy(ft.y.raw, 4 + 2 * r0, yr, 4, 2 * R);
+        byte[] data = new byte[R * C];
+        boolean[] blank = new boolean[R * C];
+        for (int row = r0; row <= r1; row++) {
+            for (int c = 0; c < C; c++) {
+                Tuner.Cell cell = t.cells[row * C + c];
+                int q = (row - r0) * C + c;
+                if (cell == null) blank[q] = true;
+                else data[q] = (byte) cell.trim;
+            }
+        }
+        TableView tv = new TableView(this);
+        tv.setTable(new PcvMap.Table(0x7EL << 24, ft.x, new PcvMap.Axis(yr), new PcvMap.DataBlock(data)));
+        tv.setBlank(blank);
+        tv.setReadOnly(true);
+        return tv;
+    }
+
+    private void applyTune(Tuner.Result res, PcvMap m) {
+        if (map != m) {
+            toast("The map changed; run Tune again");
+            return;
+        }
+        PcvMap before = map.copy();
+        snapshotAll();
+        int n = Tuner.apply(res);
+        tuneBase = before;
+        log("Tune from rides: " + n + " fuel cells changed in the map in the app");
+        for (int i : chipTables) {
+            if (map.tables.get(i).kind() == PcvMap.Kind.FUEL) {
+                selectTable(i);
+                break;
+            }
+        }
+        showTab(1);
+        new AlertDialog.Builder(this).setTitle(n + " fuel cells changed")
+                .setMessage("The trims are in the map here in the app (amber cells). Save it as a .pvm, or Send to PCV with the engine off. Undo puts the old values back.\n\n"
+                        + "Ride again on the new map and tune from those new rides only.")
+                .setPositiveButton("OK", null).show();
+    }
+
     // ------------------------------------------------------------ files
 
     private void openPvm() {
@@ -1850,6 +2248,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_TUNE_CSV) {
+            if (res == RESULT_OK && data != null) addTuneDocuments(data);
+            openTune();
+            return;
+        }
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try {
