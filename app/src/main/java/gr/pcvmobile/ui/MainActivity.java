@@ -6,6 +6,8 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.view.WindowInsetsController;
 import android.database.Cursor;
 import android.provider.OpenableColumns;
 import android.widget.SeekBar;
@@ -128,6 +130,16 @@ public final class MainActivity extends Activity {
     private final java.util.Set<String> tuneChecked = new java.util.HashSet<>();
 
     // ui
+    private static final int TAB_HOME = 0, TAB_LIVE = 1, TAB_MAP = 2, TAB_DEVICE = 3, TAB_LOG = 4;
+    private View rootView, navLine;
+    private FrameLayout content;
+    private LinearLayout body;
+    private boolean landscape;
+    // home pane
+    private LinearLayout homeGrid;
+    private TextView homeStatus, homeMap;
+    // live pane layout
+    private LinearLayout livePage, liveGauges, tpsCard;
     private LinearLayout header, nav;
     private TextView status;
     private View statusDot;
@@ -229,19 +241,72 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(Ui.BG);
 
         root.addView(buildHeader());
+        View stripe = new View(this);
+        stripe.setBackgroundColor(Ui.ACCENT);
+        root.addView(stripe, new LinearLayout.LayoutParams(-1, dp(3)));
 
-        FrameLayout content = new FrameLayout(this);
+        content = new FrameLayout(this);
+        panes.add(buildHomePane());
         panes.add(buildLivePane());
         panes.add(buildMapPane());
         panes.add(buildDevicePane());
         panes.add(buildLogPane());
         for (View p : panes) content.addView(p, new FrameLayout.LayoutParams(-1, -1));
-        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        root.addView(buildNav());
+        body = new LinearLayout(this);
+        navLine = new View(this);
+        navLine.setBackgroundColor(Ui.OUTLINE);
+        buildNav();
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        rootView = root;
+        applyOrientation(getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE);
         applyEdgeToEdge(root);
-        showTab(0);
+        showTab(TAB_HOME);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        boolean land = c.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (land != landscape) {
+            applyOrientation(land);
+            if (rootView != null) rootView.requestApplyInsets();
+        }
+    }
+
+    /**
+     * Portrait: tabs at the bottom, gauges side by side, two tiles per row.
+     * Landscape: tabs in a rail on the left, gauges and throttle in one row, four tiles per row.
+     */
+    private void applyOrientation(boolean land) {
+        landscape = land;
+        body.removeAllViews();
+        nav.setOrientation(land ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        nav.setGravity(land ? Gravity.CENTER_HORIZONTAL : Gravity.CENTER_VERTICAL);
+        for (View[] it : navItems) {
+            View item = (View) it[0].getParent();
+            item.setLayoutParams(land ? Ui.margins(this, -1, -2, 0, 0, 4, 0, 4) : new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        if (land) {
+            body.setOrientation(LinearLayout.HORIZONTAL);
+            body.addView(nav, new LinearLayout.LayoutParams(dp(88), -1));
+            body.addView(navLine, new LinearLayout.LayoutParams(1, -1));
+            body.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
+        } else {
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+            body.addView(navLine, new LinearLayout.LayoutParams(-1, 1));
+            body.addView(nav, new LinearLayout.LayoutParams(-1, -2));
+        }
+        // live pane: throttle card next to the gauges in landscape, under them in portrait
+        if (tpsCard != null && tpsCard.getParent() != null) ((ViewGroup) tpsCard.getParent()).removeView(tpsCard);
+        if (tpsCard != null) {
+            if (land) liveGauges.addView(tpsCard, Ui.margins(this, 0, -2, 1, 6, 12, 0, 0));
+            else livePage.addView(tpsCard, livePage.indexOfChild(liveGauges) + 1, Ui.margins(this, -1, -2, 0, 0, 12, 0, 0));
+        }
+        rebuildLiveViews();
+        fillHome();
     }
 
     /**
@@ -256,7 +321,13 @@ public final class MainActivity extends Activity {
         } else {
             root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        // dark header under the status bar (light icons), white tab bar under the navigation bar (dark icons)
+        if (Build.VERSION.SDK_INT >= 30 && w.getInsetsController() != null) {
+            w.getInsetsController().setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
         }
         root.setOnApplyWindowInsetsListener((v, in) -> {
             int l, t, r, b;
@@ -273,8 +344,14 @@ public final class MainActivity extends Activity {
                 b = in.getSystemWindowInsetBottom();
             }
             v.setPadding(l, 0, r, 0);
-            header.setPadding(dp(18), t + dp(12), dp(14), dp(10));
-            nav.setPadding(dp(8), dp(8), dp(8), b + dp(8));
+            header.setPadding(dp(18), t + dp(landscape ? 6 : 12), dp(14), dp(landscape ? 6 : 10));
+            if (landscape) {
+                nav.setPadding(dp(4), dp(10), dp(4), b + dp(8));
+                content.setPadding(0, 0, 0, b);
+            } else {
+                nav.setPadding(dp(8), dp(8), dp(8), b + dp(8));
+                content.setPadding(0, 0, 0, 0);
+            }
             return in;
         });
         root.requestApplyInsets();
@@ -282,17 +359,22 @@ public final class MainActivity extends Activity {
 
     private View buildHeader() {
         header = Ui.row(this);
+        header.setBackgroundColor(Ui.HEAD);
         header.setPadding(dp(18), dp(12), dp(14), dp(10));
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        TextView title = Ui.text(this, "PCV Mobile", 22, Ui.TEXT);
+        android.text.SpannableString brand = new android.text.SpannableString("PCV MOBILE");
+        brand.setSpan(new android.text.style.ForegroundColorSpan(0xFFFF2A2F), 0, 3, 0);
+        TextView title = Ui.text(this, "", 22, Ui.HEAD_TEXT);
+        title.setText(brand);
         title.setTypeface(Ui.CONDENSED);
+        title.setLetterSpacing(0.04f);
         titles.addView(title);
         LinearLayout st = Ui.row(this);
         statusDot = new View(this);
-        statusDot.setBackground(dot(Ui.MUTED));
+        statusDot.setBackground(dot(Ui.HEAD_MUTED));
         st.addView(statusDot, Ui.margins(this, dp(8), dp(8), 0, 0, 1, 8, 0));
-        status = Ui.text(this, "Not connected", 13, Ui.MUTED);
+        status = Ui.text(this, "Not connected", 13, Ui.HEAD_MUTED);
         status.setSingleLine(true);
         status.setEllipsize(TextUtils.TruncateAt.END);
         st.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
@@ -313,15 +395,15 @@ public final class MainActivity extends Activity {
     private View buildNav() {
         nav = Ui.row(this);
         nav.setBackgroundColor(Ui.SURFACE);
-        String[] names = {"Live", "Map", "Device", "Log"};
-        String[] glyphs = {"◉", "▦", "◈", "☰"};
+        String[] names = {"Home", "Live", "Map", "Device", "Log"};
+        String[] glyphs = {"⌂", "◉", "▦", "◈", "☰"};
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             item.setOnClickListener(v -> showTab(idx));
-            item.setBackground(Ui.ripple(null, 0x22FFFFFF, dp(16)));
+            item.setBackground(Ui.ripple(null, 0x22000000, dp(16)));
             TextView pill = Ui.text(this, glyphs[i], 17, Ui.MUTED);
             pill.setGravity(Gravity.CENTER);
             item.addView(pill, new LinearLayout.LayoutParams(dp(60), dp(30)));
@@ -346,7 +428,8 @@ public final class MainActivity extends Activity {
             pill.setTextColor(on ? Ui.ACCENT : Ui.MUTED);
             lbl.setTextColor(on ? Ui.TEXT : Ui.MUTED);
         }
-        if (idx == 3) refreshLog();
+        if (idx == TAB_LOG) refreshLog();
+        if (idx == TAB_HOME) updateHome();
     }
 
     /** Vertical scrolling page with standard padding. Returns the inner column. */
@@ -360,6 +443,119 @@ public final class MainActivity extends Activity {
         sv.addView(col);
         out.add(sv);
         return col;
+    }
+
+    private View buildHomePane() {
+        List<View> holder = new ArrayList<>();
+        LinearLayout p = page(holder);
+        p.setPadding(dp(16), dp(14), dp(16), dp(20));
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setBackground(Ui.shape(Ui.HEAD, dp(10), 0, 0));
+        hero.setElevation(dp(2));
+        hero.setPadding(dp(18), dp(16), dp(18), dp(16));
+        TextView cap = Ui.caption(this, "Power Commander V");
+        cap.setTextColor(0xFFFF4D52);
+        hero.addView(cap);
+        homeStatus = Ui.text(this, "Not connected", 22, Ui.HEAD_TEXT);
+        homeStatus.setTypeface(Ui.CONDENSED);
+        hero.addView(homeStatus, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+        homeMap = Ui.text(this, "", 13, Ui.HEAD_MUTED);
+        hero.addView(homeMap, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
+        View bar = new View(this);
+        bar.setBackgroundColor(Ui.ACCENT);
+        hero.addView(bar, Ui.margins(this, dp(44), dp(3), 0, 0, 12, 0, 0));
+        p.addView(hero);
+
+        homeGrid = new LinearLayout(this);
+        homeGrid.setOrientation(LinearLayout.VERTICAL);
+        p.addView(homeGrid);
+
+        LinearLayout safe = new LinearLayout(this);
+        safe.setOrientation(LinearLayout.VERTICAL);
+        safe.setBackground(Ui.shape(Ui.AMBER_SOFT, dp(10), 0, 0));
+        safe.setPadding(dp(14), dp(12), dp(14), dp(12));
+        safe.addView(Ui.text(this, "Writes to the PCV need the engine off, save a backup first and are read back to check them. Never use the phone while riding.", 13, Ui.AMBER));
+        p.addView(safe, Ui.margins(this, -1, -2, 0, 0, 18, 0, 0));
+        return holder.get(0);
+    }
+
+    private interface Act {
+        void run();
+    }
+
+    /** The home tiles, laid out for the current orientation. */
+    private void fillHome() {
+        if (homeGrid == null) return;
+        homeGrid.removeAllViews();
+        int cols = landscape ? 4 : 2;
+        homeSection("Ride", cols, new Object[][]{
+                {"◉", "Live data", "Gauges and every channel", (Act) () -> showTab(TAB_LIVE)},
+                {"●", "Record a ride", "Log to CSV, survives cable drops", (Act) () -> {
+                    showTab(TAB_LIVE);
+                    if (csv == null && !recWanted) toggleRecord();
+                }},
+        });
+        homeSection("Map", cols, new Object[][]{
+                {"↓", "Read map from PCV", "Load the map the PCV has", (Act) this::readMapFromDevice},
+                {"▤", "Open map file", "A .pvm from the phone", (Act) this::openPvm},
+                {"▦", "Map editor", "Fuel, ignition, target AFR", (Act) () -> showTab(TAB_MAP)},
+                {"✎", "Tune from rides", "Fuel trims from your logs", (Act) this::openTune},
+        });
+        homeSection("Device", cols, new Object[][]{
+                {"◈", "Device info", "Firmware, serial, status", (Act) () -> showTab(TAB_DEVICE)},
+                {"↻", "AutoTune", "Settings and limits", (Act) this::openAutoTune},
+                {"⚙", "Features", "Quick shifter, accel pump…", (Act) this::openFeatures},
+                {"◫", "Backups", "Maps saved before writes", (Act) this::showBackups},
+                {"☰", "Log", "What the app did", (Act) () -> showTab(TAB_LOG)},
+        });
+        updateHome();
+    }
+
+    private void homeSection(String title, int cols, Object[][] tiles) {
+        homeGrid.addView(Ui.caption(this, title), Ui.margins(this, -2, -2, 0, 2, 20, 0, 8));
+        LinearLayout row = null;
+        for (int i = 0; i < tiles.length; i++) {
+            if (i % cols == 0) {
+                row = Ui.row(this);
+                row.setGravity(Gravity.TOP);
+                homeGrid.addView(row, Ui.margins(this, -1, -2, 0, 0, i == 0 ? 0 : 10, 0, 0));
+            }
+            Object[] t = tiles[i];
+            row.addView(homeTile((String) t[0], (String) t[1], (String) t[2], (Act) t[3]), homeTileLp(i % cols, cols));
+        }
+        for (int i = tiles.length; i % cols != 0; i++) row.addView(new View(this), homeTileLp(i % cols, cols));
+    }
+
+    private LinearLayout.LayoutParams homeTileLp(int k, int cols) {
+        return Ui.margins(this, 0, -1, 1, k == 0 ? 0 : 5, 0, k == cols - 1 ? 0 : 5, 0);
+    }
+
+    private View homeTile(String glyph, String title, String sub, Act act) {
+        LinearLayout tile = Ui.card(this);
+        tile.setPadding(dp(14), dp(14), dp(14), dp(14));
+        tile.setForeground(Ui.ripple(null, 0x22000000, dp(10)));
+        tile.setClickable(true);
+        tile.setOnClickListener(v -> act.run());
+        TextView g = Ui.text(this, glyph, 20, Ui.ACCENT);
+        g.setGravity(Gravity.CENTER);
+        g.setBackground(Ui.shape(Ui.ACCENT_SOFT, dp(8), 0, 0));
+        tile.addView(g, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView tt = Ui.text(this, title, 15, Ui.TEXT);
+        tt.setTypeface(Ui.MEDIUM);
+        tile.addView(tt, Ui.margins(this, -2, -2, 0, 0, 10, 0, 0));
+        tile.addView(Ui.text(this, sub, 12, Ui.MUTED), Ui.margins(this, -2, -2, 0, 0, 2, 0, 0));
+        return tile;
+    }
+
+    private void updateHome() {
+        if (homeStatus == null) return;
+        main.post(() -> {
+            if (status != null) homeStatus.setText(status.getText());
+            homeMap.setText(map == null ? "No map loaded. Read it from the PCV or open a .pvm file."
+                    : "Map: " + map.sourceName + " · " + map.tables.size() + " tables");
+        });
     }
 
     private View buildLivePane() {
@@ -390,7 +586,10 @@ public final class MainActivity extends Activity {
         ac.addView(afrGauge);
         gauges.addView(rc, Ui.margins(this, 0, -2, 1, 0, 12, 6, 0));
         gauges.addView(ac, Ui.margins(this, 0, -2, 1, 6, 12, 0, 0));
+        gauges.setGravity(Gravity.TOP);
         p.addView(gauges);
+        livePage = p;
+        liveGauges = gauges;
 
         LinearLayout tc = Ui.card(this);
         LinearLayout th = Ui.row(this);
@@ -406,6 +605,7 @@ public final class MainActivity extends Activity {
         track.addView(tpsFill, new FrameLayout.LayoutParams(0, -1));
         tc.addView(track, Ui.margins(this, -1, dp(10), 0, 0, 10, 0, 2));
         p.addView(tc, Ui.margins(this, -1, -2, 0, 0, 12, 0, 0));
+        tpsCard = tc;
 
         TextView sec = Ui.caption(this, "All channels");
         p.addView(sec, Ui.margins(this, -2, -2, 0, 4, 20, 0, 4));
@@ -453,7 +653,7 @@ public final class MainActivity extends Activity {
         mapTitle = Ui.text(this, "Read the map from the PCV or open a .pvm file", 18, Ui.TEXT);
         mapTitle.setTypeface(Ui.MEDIUM);
         info.addView(mapTitle, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
-        mapInfo = Ui.text(this, "Tables appear here. Tap a cell to select it, long-press and drag to select a block.", 13, Ui.MUTED);
+        mapInfo = Ui.text(this, "Tables appear here. Tap a cell to select it; long-press and drag, or turn on Drag select below, to select a block.", 13, Ui.MUTED);
         info.addView(mapInfo, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
         tableChips = Ui.row(this);
         HorizontalScrollView chipScroll = hscroll(tableChips);
@@ -484,6 +684,13 @@ public final class MainActivity extends Activity {
                 Ui.button(this, "Set…", Style.CHIP, v -> askNumber("Set selected cells to", n -> edit(t -> MapOps.set(t, s0(), s1(), s2(), s3(), n)))),
                 Ui.button(this, "± %…", Style.CHIP, v -> askNumber("Change selected cells by percent of their value", n -> edit(t -> MapOps.scale(t, s0(), s1(), s2(), s3(), n)))),
                 Ui.button(this, "Smooth", Style.CHIP, v -> edit(t -> MapOps.interpolate(t, s0(), s1(), s2(), s3()))),
+                Ui.button(this, "✥ Drag select", Style.CHIP, v -> {
+                    boolean on = !tableView.dragSelect();
+                    tableView.setDragSelect(on);
+                    Ui.styleButton((Button) v, on ? Style.CHIP_ON : Style.CHIP);
+                    toast(on ? "Drag across the table to select cells. Scroll the page from the row/column labels or turn this off."
+                            : "Drag select off: long-press then drag to select");
+                }),
                 Ui.button(this, "Select all", Style.CHIP, v -> tableView.selectAll()),
                 Ui.button(this, "↶ Undo", Style.CHIP, v -> undo()),
                 Ui.button(this, "Copy to…", Style.CHIP, v -> copyTableTo()),
@@ -572,7 +779,7 @@ public final class MainActivity extends Activity {
         LinearLayout card = Ui.card(this);
         card.setPadding(dp(12), dp(10), dp(12), dp(10));
         ScrollView sv = new ScrollView(this);
-        logText = Ui.text(this, "", 11, 0xFFC9D3E0);
+        logText = Ui.text(this, "", 11, Ui.TEXT);
         logText.setTypeface(Ui.MONO);
         logText.setTextIsSelectable(true);
         logText.setLineSpacing(0, 1.15f);
@@ -852,11 +1059,11 @@ public final class MainActivity extends Activity {
             return;
         }
         LinearLayout r = null;
-        int n = 0;
+        int n = 0, cols = landscape ? 4 : 2;
         for (int i = 0; i < act.size(); i++) {
             LiveSampler.Active a = act.get(i);
             if (a.def.id == Channels.RPM || a.def.id == Channels.TPS) continue;
-            if (n % 2 == 0) {
+            if (n % cols == 0) {
                 r = Ui.row(this);
                 r.setGravity(Gravity.TOP);
                 liveTiles.addView(r, Ui.margins(this, -1, -2, 0, 0, n == 0 ? 0 : 10, 0, 0));
@@ -878,11 +1085,16 @@ public final class MainActivity extends Activity {
                 vr.addView(u, Ui.margins(this, -2, -2, 0, 5, 0, 0, 3));
             }
             tile.addView(vr, Ui.margins(this, -2, -2, 0, 0, 4, 0, 0));
-            r.addView(tile, Ui.margins(this, 0, -2, 1, n % 2 == 0 ? 0 : 5, 0, n % 2 == 0 ? 5 : 0, 0));
+            int k = n % cols;
+            r.addView(tile, Ui.margins(this, 0, -2, 1, k == 0 ? 0 : 5, 0, k == cols - 1 ? 0 : 5, 0));
             liveViews.add(new Object[]{val, i});
             n++;
         }
-        if (n % 2 == 1 && r != null) r.addView(new View(this), Ui.margins(this, 0, 1, 1, 5, 0, 0, 0));
+        while (n % cols != 0 && r != null) {
+            int k = n % cols;
+            r.addView(new View(this), Ui.margins(this, 0, 1, 1, k == 0 ? 0 : 5, 0, k == cols - 1 ? 0 : 5, 0));
+            n++;
+        }
     }
 
     private void setTpsFill(double pct) {
@@ -961,12 +1173,12 @@ public final class MainActivity extends Activity {
         if (recordBtn == null) return;
         if (csv != null) {
             recordBtn.setText("■ Stop rec");
-            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.RED, dp(100), 0, 0), 0x33FFFFFF, dp(100)));
-            recordBtn.setTextColor(0xFF2A0707);
+            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.RED, dp(8), 0, 0), 0x44FFFFFF, dp(8)));
+            recordBtn.setTextColor(0xFFFFFFFF);
         } else if (recWanted) {
             recordBtn.setText("■ Stop (waiting for PCV)");
-            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.AMBER, dp(100), 0, 0), 0x33FFFFFF, dp(100)));
-            recordBtn.setTextColor(0xFF2A1D00);
+            recordBtn.setBackground(Ui.ripple(Ui.shape(Ui.AMBER, dp(8), 0, 0), 0x44FFFFFF, dp(8)));
+            recordBtn.setTextColor(0xFFFFFFFF);
         } else {
             recordBtn.setText("● Record");
             Ui.styleButton(recordBtn, Style.TONAL);
@@ -1191,6 +1403,7 @@ public final class MainActivity extends Activity {
         map.sourceName = source;
         tuneBase = null;
         undo.clear();
+        updateHome();
         tableChips.removeAllViews();
         chipButtons.clear();
         chipTables.clear();
@@ -1209,7 +1422,7 @@ public final class MainActivity extends Activity {
         }
         tableCard.setVisibility(View.VISIBLE);
         selectTable(chipTables.isEmpty() ? -1 : chipTables.get(0));
-        showTab(1);
+        showTab(TAB_MAP);
     }
 
     private static String chipName(PcvMap m, PcvMap.Table t) {
@@ -2217,7 +2430,7 @@ public final class MainActivity extends Activity {
                 break;
             }
         }
-        showTab(1);
+        showTab(TAB_MAP);
         new AlertDialog.Builder(this).setTitle(n + " fuel cells changed")
                 .setMessage("The trims are in the map here in the app (amber cells). Save it as a .pvm, or Send to PCV with the engine off. Undo puts the old values back.\n\n"
                         + "Ride again on the new map and tune from those new rides only.")
@@ -2381,8 +2594,11 @@ public final class MainActivity extends Activity {
         main.post(() -> {
             if (status != null) {
                 status.setText(s);
-                status.setTextColor(colour == Ui.MUTED ? Ui.MUTED : Ui.TEXT);
-                statusDot.setBackground(dot(colour));
+                status.setTextColor(colour == Ui.MUTED ? Ui.HEAD_MUTED : Ui.HEAD_TEXT);
+                // brighter dots for the dark header
+                int c = colour == Ui.GREEN ? 0xFF22C55E : colour == Ui.AMBER ? 0xFFF59E0B : colour == Ui.RED ? 0xFFEF4444 : Ui.HEAD_MUTED;
+                statusDot.setBackground(dot(c));
+                updateHome();
             }
         });
     }
@@ -2400,7 +2616,7 @@ public final class MainActivity extends Activity {
             logBuf.append(line);
             if (logBuf.length() > 400_000) logBuf.delete(0, logBuf.length() - 300_000);
         }
-        if (currentTab == 3) main.post(this::refreshLog);
+        if (currentTab == TAB_LOG) main.post(this::refreshLog);
     }
 
     private void refreshLog() {

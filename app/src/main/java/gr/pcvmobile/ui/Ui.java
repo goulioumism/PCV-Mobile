@@ -16,19 +16,25 @@ import android.widget.TextView;
 final class Ui {
     private Ui() {}
 
-    static final int BG = 0xFF0B0E13;
-    static final int SURFACE = 0xFF141922;
-    static final int SURFACE2 = 0xFF1C2330;
-    static final int OUTLINE = 0xFF283142;
-    static final int TEXT = 0xFFE8EDF4;
-    static final int MUTED = 0xFF8A96A8;
-    static final int ACCENT = 0xFF2DD4BF;
-    static final int ACCENT_SOFT = 0x332DD4BF;
-    static final int AMBER = 0xFFFBBF24;
-    static final int AMBER_SOFT = 0x33FBBF24;
-    static final int RED = 0xFFF87171;
-    static final int GREEN = 0xFF4ADE80;
-    static final int BLUE = 0xFF60A5FA;
+    // Light workshop theme: white panels, red accent, charcoal header.
+    static final int BG = 0xFFF1F2F4;
+    static final int SURFACE = 0xFFFFFFFF;
+    static final int SURFACE2 = 0xFFECEEF1;
+    static final int OUTLINE = 0xFFDADDE2;
+    static final int TEXT = 0xFF16191D;
+    static final int MUTED = 0xFF5F6670;
+    static final int ACCENT = 0xFFD7141A;
+    static final int ACCENT_DARK = 0xFFA80F14;
+    static final int ACCENT_SOFT = 0x1AD7141A;
+    static final int AMBER = 0xFFB45309;
+    static final int AMBER_SOFT = 0x24F59E0B;
+    static final int RED = 0xFFC81E1E;
+    static final int GREEN = 0xFF15803D;
+    static final int BLUE = 0xFF1D4ED8;
+    /** Header bar. */
+    static final int HEAD = 0xFF1C1F24;
+    static final int HEAD_TEXT = 0xFFFFFFFF;
+    static final int HEAD_MUTED = 0xFFB4BAC3;
 
     static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     static final Typeface CONDENSED = Typeface.create("sans-serif-condensed", Typeface.BOLD);
@@ -71,7 +77,8 @@ final class Ui {
     static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(shape(SURFACE, dp(c, 18), OUTLINE, 1));
+        l.setBackground(shape(SURFACE, dp(c, 10), OUTLINE, 1));
+        l.setElevation(dp(c, 1));
         int p = dp(c, 14);
         l.setPadding(p, p, p, p);
         return l;
@@ -111,18 +118,18 @@ final class Ui {
 
     static void styleButton(Button b, Style style) {
         Context c = b.getContext();
-        float r = dp(c, 100);
-        int fill, stroke = 0, strokeW = 0, txt;
+        float r = dp(c, 8);
+        int fill, stroke = 0, strokeW = 0, txt, rip = 0x22000000;
         switch (style) {
-            case PRIMARY: fill = ACCENT; txt = 0xFF04221F; break;
-            case WARN: fill = AMBER; txt = 0xFF2A1D00; break;
-            case OUTLINE: fill = 0x00000000; stroke = OUTLINE; strokeW = dp(c, 1); txt = TEXT; break;
-            case CHIP_ON: fill = ACCENT_SOFT; stroke = ACCENT; strokeW = dp(c, 1); txt = ACCENT; break;
-            case CHIP: fill = SURFACE2; stroke = OUTLINE; strokeW = dp(c, 1); txt = TEXT; break;
+            case PRIMARY: fill = ACCENT; txt = 0xFFFFFFFF; rip = 0x44FFFFFF; break;
+            case WARN: fill = 0xFFF59E0B; txt = 0xFF2A1D00; break;
+            case OUTLINE: fill = SURFACE; stroke = OUTLINE; strokeW = dp(c, 1); txt = TEXT; break;
+            case CHIP_ON: fill = ACCENT; stroke = ACCENT; strokeW = dp(c, 1); txt = 0xFFFFFFFF; rip = 0x44FFFFFF; break;
+            case CHIP: fill = SURFACE; stroke = OUTLINE; strokeW = dp(c, 1); txt = TEXT; break;
             case TONAL:
-            default: fill = SURFACE2; txt = TEXT; break;
+            default: fill = SURFACE; stroke = OUTLINE; strokeW = dp(c, 1); txt = TEXT; break;
         }
-        b.setBackground(ripple(shape(fill, r, stroke, strokeW), 0x33FFFFFF, r));
+        b.setBackground(ripple(shape(fill, r, stroke, strokeW), rip, r));
         b.setTextColor(txt);
     }
 

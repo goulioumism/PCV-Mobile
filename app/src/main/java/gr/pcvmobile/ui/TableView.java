@@ -22,14 +22,16 @@ public final class TableView extends View {
     }
 
     // palette for signed tables (fuel %, trims): lean/negative -> neutral -> rich/positive
-    private static final int NEG = 0xFF1D4ED8, NEUTRAL = 0xFF222A36, POS = 0xFFEA580C;
+    private static final int NEG = 0xFF2563EB, NEUTRAL = 0xFFF1F2F4, POS = 0xFFE4572E;
     // palette for target AFR: rich (low) -> lean (high)
-    private static final int AFR_RICH = 0xFFEA580C, AFR_MID = 0xFF3F3F46, AFR_LEAN = 0xFF0EA5E9;
+    private static final int AFR_RICH = 0xFFE4572E, AFR_MID = 0xFFF1F2F4, AFR_LEAN = 0xFF0EA5E9;
 
     private PcvMap.Table table;
     private PcvMap.Table compare; // optional: highlight cells that differ from this
     private boolean[] blank;
     private boolean readOnly;
+    /** Drag select: a finger drag selects a block straight away (no long-press); the page does not scroll from the table. */
+    private boolean dragSelect;
     private final Paint cell = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint head = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -61,11 +63,11 @@ public final class TableView extends View {
         sel.setStyle(Paint.Style.STROKE);
         sel.setStrokeWidth(2.5f * density);
         sel.setColor(Ui.ACCENT);
-        selFill.setColor(0x262DD4BF);
+        selFill.setColor(Ui.ACCENT & 0x00FFFFFF | 0x22000000);
         live.setStyle(Paint.Style.STROKE);
-        live.setStrokeWidth(2.5f * density);
-        live.setColor(0xFFFFFFFF);
-        dot.setColor(Ui.AMBER);
+        live.setStrokeWidth(3f * density);
+        live.setColor(0xFF111418);
+        dot.setColor(0xFFF59E0B);
         gestures = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(MotionEvent e) { return true; }
@@ -114,6 +116,10 @@ public final class TableView extends View {
         blank = b;
         invalidate();
     }
+
+    public void setDragSelect(boolean on) { dragSelect = on; }
+
+    public boolean dragSelect() { return dragSelect; }
 
     /** A view-only table: no selection, touches go to the parent (e.g. to scroll). */
     public void setReadOnly(boolean ro) {
@@ -174,6 +180,16 @@ public final class TableView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (readOnly) return false;
+        if (dragSelect && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            int[] rc = hit(e.getX(), e.getY());
+            if (rc != null) {
+                dragging = true;
+                getParent().requestDisallowInterceptTouchEvent(true);
+                anchorR = rc[0];
+                anchorC = rc[1];
+                select(rc[0], rc[1], rc[0], rc[1]);
+            }
+        }
         gestures.onTouchEvent(e);
         if (dragging) {
             if (e.getAction() == MotionEvent.ACTION_MOVE) {
@@ -220,13 +236,20 @@ public final class TableView extends View {
                     cv.drawRoundRect(rect, radius, radius, cell);
                     continue;
                 }
-                cell.setColor(colour(v, lo, hi));
+                int fill = colour(v, lo, hi);
+                cell.setColor(fill);
                 cv.drawRoundRect(rect, radius, radius, cell);
                 boolean changed = compare != null && compare.raw(r, c) != table.raw(r, c);
-                text.setColor(changed ? Ui.AMBER : 0xF2FFFFFF);
+                text.setColor(luminance(fill) > 0.5 ? 0xFF16191D : 0xFFFFFFFF);
                 text.setFakeBoldText(changed);
                 cv.drawText(table.format(v), x + cw / 2, y + ch / 2 - ty, text);
-                if (changed) cv.drawCircle(rect.right - 4 * density, rect.top + 4 * density, 2.2f * density, dot);
+                if (changed) {
+                    dot.setStyle(Paint.Style.STROKE);
+                    dot.setStrokeWidth(1.8f * density);
+                    cv.drawRoundRect(rect, radius, radius, dot);
+                    dot.setStyle(Paint.Style.FILL);
+                    cv.drawCircle(rect.right - 4 * density, rect.top + 4 * density, 2.4f * density, dot);
+                }
             }
         }
         if (readOnly) return;
@@ -240,6 +263,10 @@ public final class TableView extends View {
         }
     }
 
+    private static double luminance(int c) {
+        return (0.299 * ((c >> 16) & 255) + 0.587 * ((c >> 8) & 255) + 0.114 * (c & 255)) / 255;
+    }
+
     private boolean isBlank(int r, int c) {
         int q = r * table.cols() + c;
         return blank != null && q < blank.length && blank[q];
@@ -251,7 +278,7 @@ public final class TableView extends View {
             double t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
             return t < 0.5 ? Ui.lerp(AFR_RICH, AFR_MID, t / 0.5) : Ui.lerp(AFR_MID, AFR_LEAN, (t - 0.5) / 0.5);
         }
-        if (table.kind() == PcvMap.Kind.FUEL || table.kind() == PcvMap.Kind.TRIM) {
+        if (table.kind() == PcvMap.Kind.FUEL || table.kind() == PcvMap.Kind.TRIM || table.kind() == PcvMap.Kind.IGNITION) {
             double span = Math.max(Math.max(Math.abs(lo), Math.abs(hi)), 1);
             double t = v / span;
             return t < 0 ? Ui.lerp(NEUTRAL, NEG, -t) : Ui.lerp(NEUTRAL, POS, t);

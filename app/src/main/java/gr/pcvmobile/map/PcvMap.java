@@ -119,7 +119,8 @@ public final class PcvMap {
             switch (kind()) {
                 case FUEL: return raw - 100;
                 case TARGET_AFR: return raw / 10.0;
-                case TRIM: return (byte) raw;
+                // Ignition: whole degrees of advance (+) or retard (-), signed byte (0xFF = -1).
+                case TRIM: case IGNITION: return (byte) raw;
                 default: return raw;
             }
         }
@@ -130,7 +131,7 @@ public final class PcvMap {
             switch (kind()) {
                 case FUEL: r = Math.round(v + 100); break;
                 case TARGET_AFR: r = Math.round(v * 10); break;
-                case TRIM:
+                case TRIM: case IGNITION:
                     r = Math.round(v);
                     r = Math.max(-128, Math.min(127, r));
                     return (int) (r & 0xff);
@@ -143,9 +144,9 @@ public final class PcvMap {
 
         public void setValue(int row, int col, double v) { setRaw(row, col, toRaw(v)); }
 
-        public double minValue() { return kind() == Kind.FUEL ? -100 : kind() == Kind.TRIM ? -128 : 0; }
+        public double minValue() { return kind() == Kind.FUEL ? -100 : kind() == Kind.TRIM || kind() == Kind.IGNITION ? -128 : 0; }
 
-        public double maxValue() { return kind() == Kind.FUEL ? 155 : kind() == Kind.TARGET_AFR ? 25.5 : kind() == Kind.TRIM ? 127 : 255; }
+        public double maxValue() { return kind() == Kind.FUEL ? 155 : kind() == Kind.TARGET_AFR ? 25.5 : kind() == Kind.TRIM || kind() == Kind.IGNITION ? 127 : 255; }
 
         public double step() { return kind() == Kind.TARGET_AFR ? 0.1 : 1; }
 
@@ -158,6 +159,7 @@ public final class PcvMap {
             switch (kind()) {
                 case FUEL: case TRIM: return "%";
                 case TARGET_AFR: return "AFR";
+                case IGNITION: return "° timing";
                 default: return "raw";
             }
         }

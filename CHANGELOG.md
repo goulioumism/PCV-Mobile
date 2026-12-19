@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 — 2026-12-19
+- New look: light panels with red accents and a charcoal header. Tables use light cells with dark or white numbers picked for contrast; changed cells get an amber outline.
+- New Home tab with big tiles: Live data, Record a ride, Read map from PCV, Open map file, Map editor, Tune from rides, Device info, AutoTune, Features, Backups, Log. It also shows the connection and which map is loaded.
+- Landscape: the tabs move to a rail on the left, the throttle card sits next to the two gauges, and live channels and Home tiles go four per row.
+- Map editor: new "Drag select" chip. When it is on, dragging a finger across the table selects a block straight away (no long-press). Scroll the page from the row and column labels, or turn it off.
+- Ignition tables show signed degrees: a stored 255 is now −1°, 254 is −2°, and so on (it was shown as the raw byte). Editing keeps values in −128…127.
 ## 1.7.0 — 2026-12-19
 - New: **Tune from rides** on the Map tab. Load the map that was in the PCV for the rides (Read PCV, or Open the .pvm), tick one or more rides (the app's recordings, or CSV files added from the phone), and it works out a fuel trim for each cell from the AFR against the map's Target AFR table. On a bike with a fuel table and an AFR sensor per cylinder, cylinder 1 is trimmed from AFR 1 and cylinder 2 from AFR 2.
 - Same maths and settings as the PC Tuner and the datalog viewer: sample filter (Strict / Normal / Loose), min samples per cell, max trim, skip warm-up (10 minutes of running, added up across stops of up to 20 minutes), and AFR delay, measured from the throttle snaps in the rides (longer at low rpm) or fixed. The settings are remembered.

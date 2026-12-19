@@ -44,7 +44,7 @@ final class GaugeView extends View {
         arc.set(track);
         red.set(track);
         red.setStrokeCap(Paint.Cap.BUTT);
-        red.setColor(0x55F87171);
+        red.setColor(0x33C81E1E);
         marker.setStyle(Paint.Style.STROKE);
         marker.setStrokeWidth(3 * d);
         marker.setStrokeCap(Paint.Cap.ROUND);
