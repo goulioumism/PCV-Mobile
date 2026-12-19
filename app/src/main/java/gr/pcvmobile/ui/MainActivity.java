@@ -1253,7 +1253,10 @@ public final class MainActivity extends Activity {
         }
         if (requireClient() == null) return;
         recWanted = true;
-        rideStamp = stamp();
+        // PCV_LOG__DD_MM_YYYY_HHMM (24-hour start time, phone clock). A colon can't be in a file name, so 20:11 is 2011.
+        String base = "PCV_LOG__" + new SimpleDateFormat("dd_MM_yyyy_HHmm", Locale.US).format(new Date());
+        rideStamp = base;
+        for (int k = 2; new File(ridesDir(), rideStamp + ".csv").exists(); k++) rideStamp = base + "_" + k;
         ridePart = 0;
         startRecording();
     }
@@ -1268,7 +1271,7 @@ public final class MainActivity extends Activity {
         try {
             File dir = ridesDir();
             ridePart++;
-            csvFile = new File(dir, "pcv-" + rideStamp + (ridePart > 1 ? "-part" + ridePart : "") + ".csv");
+            csvFile = new File(dir, rideStamp + (ridePart > 1 ? "_part" + ridePart : "") + ".csv");
             Writer w = new BufferedWriter(new FileWriter(csvFile));
             StringBuilder h = new StringBuilder("time_ms");
             for (LiveSampler.Active a : sampler.active()) h.append(',').append(a.def.name);
@@ -2095,7 +2098,7 @@ public final class MainActivity extends Activity {
         File[] fs = ridesDir().listFiles();
         List<File> files = new ArrayList<>();
         if (fs != null) for (File f : fs) if (f.getName().endsWith(".csv") && f.length() > 0) files.add(f);
-        files.sort((a, b) -> b.getName().compareTo(a.getName()));
+        files.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         for (int i = 0; i < files.size() && i < 60; i++) tuneRides.putIfAbsent(files.get(i).getName(), files.get(i));
     }
 
