@@ -202,11 +202,16 @@ public final class DeviceMapIO {
      * exit edit mode last. After 0x5003 the PCV stores the map and does not answer
      * for a while; MapWriter.Write sends nothing more after it, and neither does this.
      */
-    public static void execute(PcvClient c, PcvMap map, Plan plan, Progress p) throws IOException {
+    /**
+     * @return true if the PCV answered "leave edit mode"; false if the write was verified but the PCV
+     *         did not answer that last command (it is busy storing the map, which is normal)
+     */
+    public static boolean execute(PcvClient c, PcvMap map, Plan plan, Progress p) throws IOException {
         int total = plan.writes.size();
         if (p != null) p.step("Entering edit mode", 0, total);
         c.enterEditMode();
         IOException failure = null;
+        boolean answered = false;
         try {
             for (int i = 0; i < total; i++) {
                 long[] w = plan.writes.get(i);
@@ -226,13 +231,14 @@ public final class DeviceMapIO {
         } finally {
             if (p != null) p.step("Leaving edit mode (the PCV stores the map)", total, total);
             try {
-                c.exitEditMode();
+                answered = c.exitEditMode();
             } catch (IOException e) {
                 if (failure == null) failure = e;
             }
             c.clearWriteWindows();
         }
         if (failure != null) throw failure;
+        return answered;
     }
 
     private static void requireFram(long ptr, String what) throws IOException {

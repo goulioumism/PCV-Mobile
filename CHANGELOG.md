@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.2 — 2026-12-19
+- Fixed: Send to PCV wrote and verified the map but then showed an error. After the write the app tells the PCV to leave edit mode; the PCV starts storing the map and often doesn't answer that, so the app waited, sent it again and reported a timeout. Now it is sent once, the app waits up to 3 seconds, and no answer after a verified write counts as success (the Log tab notes it). A reply other than OK is still an error.
+
 ## 1.8.1 — 2026-12-19
 - Recordings are named PCV_LOG__DD_MM_YYYY_HHMM.csv: the day, month and year, then the 24-hour start time from the phone's clock (for example PCV_LOG__19_12_2026_2011.csv for 20:11; a colon can't be used in file names). Parts after a cable drop-out end in _part2, _part3…; a second recording started in the same minute gets _2. Tune from rides lists rides newest first.
 

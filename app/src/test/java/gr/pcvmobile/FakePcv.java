@@ -23,6 +23,8 @@ final class FakePcv implements PcvClient.Link {
     /** Like the real PCV (log of 2026-12-08): after 0x5003 it stores the map and answers nothing for a while. */
     boolean quietAfterExit;
     boolean quiet;
+    /** Stores the map without answering 0x5003 at all (seen on the owner's PCV: map saved, app showed an error). */
+    boolean silentExit;
     private final HidFrame.Assembler asm = new HidFrame.Assembler();
     PcvClient client;
     /** Channel sizes reported by this fake device (id -> size); 0 = not reported. */
@@ -114,6 +116,7 @@ final class FakePcv implements PcvClient.Link {
         if (quiet) throw new AssertionError("PCV contacted right after leaving edit mode: " + Integer.toHexString(m.command));
         commands.add(Integer.toHexString(m.command));
         byte[] reply = handle(m);
+        if (reply == null) return; // no answer
         // Reply travels through the real framing code, one 64-byte report at a time.
         HidFrame.Assembler a = new HidFrame.Assembler();
         HidFrame.Message done = null;
@@ -148,8 +151,8 @@ final class FakePcv implements PcvClient.Link {
                 return new byte[1];
             case Cmd.EXIT_EDIT_MODE:
                 editMode = false;
-                if (quietAfterExit) quiet = true;
-                return new byte[1];
+                if (quietAfterExit || silentExit) quiet = true;
+                return silentExit ? null : new byte[1];
             case Cmd.CLEAR_ERRORS:
             case Cmd.UPDATE_DEVICE:
                 return new byte[4];

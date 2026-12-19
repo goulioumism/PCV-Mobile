@@ -1667,8 +1667,9 @@ public final class MainActivity extends Activity {
         busy("Writing…");
         io.execute(() -> {
             try {
-                DeviceMapIO.execute(c, snapshot, plan, (w, d, t) -> busyText(w + " (" + d + "/" + t + ")"));
-                log("Map written and verified (" + plan.changedBytes + " cells)");
+                boolean answered = DeviceMapIO.execute(c, snapshot, plan, (w, d, t) -> busyText(w + " (" + d + "/" + t + ")"));
+                log("Map written and verified (" + plan.changedBytes + " cells)"
+                        + (answered ? "" : "; the PCV did not answer 'leave edit mode' (it is storing the map), which is normal"));
                 main.post(() -> {
                     unbusy();
                     deviceMap = snapshot.copy();

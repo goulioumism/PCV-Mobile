@@ -147,6 +147,20 @@ public class DeviceMapIOTest {
         assertEquals(120.0, AutoTuneConfig.read(client).runTimeSeconds(), 0);
     }
 
+    /** The PCV stores the map without answering 0x5003: the verified write is a success, and 0x5003 is sent only once. */
+    @Test
+    public void noAnswerToLeaveEditModeIsNotAnError() throws IOException {
+        PcvMap m = DeviceMapIO.read(client, null);
+        MapOps.add(m.tables.get(0), 0, 0, 3, 3, 2);
+        DeviceMapIO.Plan plan = DeviceMapIO.plan(client, m, null);
+        dev.silentExit = true;
+        boolean answered = DeviceMapIO.execute(client, m, plan, null);
+        org.junit.Assert.assertFalse(answered);
+        assertArrayEquals(m.tables.get(0).block.data, java.util.Arrays.copyOfRange(dev.fram, 0, 510));
+        assertEquals(1, java.util.Collections.frequency(dev.commands, "5003"));
+        assertEquals("5003", dev.commands.get(dev.commands.size() - 1));
+    }
+
     @Test
     public void largeChangeIsSplitIntoSingleReportWrites() throws IOException {
         PcvMap m = DeviceMapIO.read(client, null);

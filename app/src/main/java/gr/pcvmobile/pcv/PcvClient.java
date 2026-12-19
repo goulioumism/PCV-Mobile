@@ -253,10 +253,24 @@ public final class PcvClient {
         if (m.payload.length != 1 || m.payload[0] != 0) throw new DeviceException("The PCV did not enter map edit mode (" + HidFrame.hex(m.payload) + ")");
     }
 
-    /** 0x5003. Sent after writing map tables; success = 1-byte reply 0. */
-    public void exitEditMode() throws IOException {
-        HidFrame.Message m = requestRetry(Cmd.EXIT_EDIT_MODE, new byte[0], 500, 3);
+    /**
+     * 0x5003. Sent once after writing map tables; success = 1-byte reply 0.
+     * The PCV starts storing the map when it gets this and often sends no reply (or drops off USB for a moment),
+     * so it is not repeated, and no reply returns false instead of failing. A reply other than 0 still fails.
+     *
+     * @return true if the PCV answered 0, false if it did not answer
+     */
+    public boolean exitEditMode() throws IOException {
+        HidFrame.Message m;
+        try {
+            m = request(Cmd.EXIT_EDIT_MODE, new byte[0], 3000);
+        } catch (DeviceException e) {
+            throw e;
+        } catch (IOException e) {
+            return false;
+        }
         if (m.payload.length != 1 || m.payload[0] != 0) throw new DeviceException("The PCV did not leave map edit mode (" + HidFrame.hex(m.payload) + ")");
+        return true;
     }
 
     /** 0x5001. Sent after configuration writes, before {@link #updateDevice}. Success = u32 0. */
