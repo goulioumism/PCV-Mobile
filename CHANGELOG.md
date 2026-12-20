@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.4 — 2026-12-21
+- Tune from rides: new setting **Leave out stuck AFR readings** (on by default). An AFR value that stays exactly the same for over 0.5 s while the engine runs is stale (a live sensor changes every sample) and is no longer used for trims or for measuring the AFR delay. In the owner's SV1000 logs both sensors sometimes froze together for up to a minute while rpm kept changing; about 6,000 of 16,000 samples were frozen. The results list them as "AFR reading stuck".
+
 ## 1.8.3 — 2026-12-19
 - New app icon: bold slanted black "PCV" with a red lightning bolt through the V, on white (an original design). Themed icons use the same shapes.
 

@@ -41,6 +41,9 @@ public final class Tuner {
         public boolean skipWarmUp = true;
         public boolean autoDelay = true;
         public double fixedDelay = 0.16;
+        /** Leave out AFR readings that stay on exactly the same value for longer than {@link #stuckHold} seconds. */
+        public boolean dropStuck = true;
+        public double stuckHold = 0.5;
     }
 
     /** AFR delay fitted from throttle snaps: delay = a + b * 1000 / rpm. */
@@ -187,11 +190,30 @@ public final class Tuner {
 
     private static boolean ok(double v) { return v >= 9 && v <= 22; }
 
+    /**
+     * AFR readings that are stale: the same value, to the last digit, for longer than hold seconds.
+     * A live wideband reading moves every sample; in the owner's logs both sensors sometimes froze
+     * together for up to a minute while rpm kept changing. The first readings of a run are kept.
+     */
+    static boolean[] stuckFlags(double[] t, double[] a, double hold) {
+        int n = a.length;
+        boolean[] st = new boolean[n];
+        int start = 0;
+        for (int i = 1; i < n; i++) {
+            if (Double.isNaN(a[i]) || a[i] != a[i - 1]) { start = i; continue; }
+            st[i] = t[i] - t[start] > hold + 1e-9;
+        }
+        return st;
+    }
+
+    private boolean[] stuck(double[] a) { return s.dropStuck && a != null ? stuckFlags(log.t, a, s.stuckHold) : null; }
+
     /** Throttle snaps and how long the AFR took to answer: each event is {rpm, delay, opening ? 1 : 0}. */
     List<double[]> findDelays() {
         List<double[]> ev = new ArrayList<>();
         double[] td = log.col("TPS"), rd = log.col("EngineRPM"), ad = log.col("WB2AFR0"), t = log.t;
         if (td == null || rd == null || ad == null) return ev;
+        boolean[] st = stuck(ad);
         int n = log.n;
         final double L = 2, S6 = 0.6;
         for (int i = 1; i < n; i++) {
@@ -250,6 +272,11 @@ public final class Tuner {
                 }
             }
             if (hit < 0) continue;
+            if (st != null) {
+                boolean frozen = false;
+                for (int q = kb; q <= hit; q++) if (st[q]) { frozen = true; break; }
+                if (frozen) continue;
+            }
             double ta = t[hit];
             double ref = sg > 0 ? bh : bl, vp = ad[hit - 1], vh = ad[hit];
             double a0 = ok(vp) ? (vp - ref) * sg : 0, a1 = ok(vh) ? (vh - ref) * sg : Double.NaN;
@@ -444,6 +471,7 @@ public final class Tuner {
         double[] run = log.col("EngineRunTime"), integ = log.col("Integrator" + sn), ltt = log.col("LongTermTrim" + sn);
         boolean warm = s.skipWarmUp && run != null;
         boolean[] wf = warm ? warmFlags() : null;
+        boolean[] st = stuck(afr);
         Filter F = s.filter;
         int C = ft.cols(), R = ft.rows(), cells = C * R;
         double[] wt = new double[cells], sm = new double[cells], as = new double[cells];
@@ -465,6 +493,7 @@ public final class Tuner {
             if (rp < 1000) { no(r, "below 1000 rpm"); continue; }
             if (tp < 1 && rp > 2000) { no(r, "engine braking"); continue; }
             if (!(a >= 10.5 && a <= 18)) { no(r, "AFR reading not valid"); continue; }
+            if (st != null && st[j]) { no(r, "AFR reading stuck"); continue; }
             int k = log.lo(t0 - F.before), qe = F.toAfr ? j : i;
             if (k >= i) { no(r, "gap in the log"); continue; }
             double tmn = Double.POSITIVE_INFINITY, tmx = Double.NEGATIVE_INFINITY, rmn = Double.POSITIVE_INFINITY, rmx = Double.NEGATIVE_INFINITY;

@@ -2074,6 +2074,7 @@ public final class MainActivity extends Activity {
         s.minSamples = p.getInt("minSamples", s.minSamples);
         s.maxTrim = p.getInt("maxTrim", s.maxTrim);
         s.skipWarmUp = p.getBoolean("skipWarmUp", s.skipWarmUp);
+        s.dropStuck = p.getBoolean("dropStuck", s.dropStuck);
         s.autoDelay = p.getBoolean("autoDelay", s.autoDelay);
         s.fixedDelay = p.getFloat("fixedDelay", (float) s.fixedDelay);
         return s;
@@ -2085,6 +2086,7 @@ public final class MainActivity extends Activity {
                 .putInt("minSamples", s.minSamples)
                 .putInt("maxTrim", s.maxTrim)
                 .putBoolean("skipWarmUp", s.skipWarmUp)
+                .putBoolean("dropStuck", s.dropStuck)
                 .putBoolean("autoDelay", s.autoDelay)
                 .putFloat("fixedDelay", (float) s.fixedDelay)
                 .apply();
@@ -2167,6 +2169,10 @@ public final class MainActivity extends Activity {
         CheckBox warm = check("Skip warm-up (first 10 minutes of running, added up across short stops). Untick if the engine was already warm.", s.skipWarmUp);
         warm.setOnCheckedChangeListener((v, on) -> s.skipWarmUp = on);
         col.addView(warm, Ui.margins(this, -1, -2, 0, 0, 14, 0, 0));
+
+        CheckBox stuck = check("Leave out stuck AFR readings (the same value for over 0.5 s while the engine runs). A live sensor changes every sample; a frozen one is stale data.", s.dropStuck);
+        stuck.setOnCheckedChangeListener((v, on) -> s.dropStuck = on);
+        col.addView(stuck, Ui.margins(this, -1, -2, 0, 0, 6, 0, 0));
 
         col.addView(Ui.caption(this, "AFR delay"), Ui.margins(this, -2, -2, 0, 0, 14, 0, 6));
         TextView fixL = Ui.text(this, "", 13, Ui.TEXT);
@@ -2304,8 +2310,8 @@ public final class MainActivity extends Activity {
                 busyText("Working out the trims…");
                 RideLog ride = RideLog.merge(logs);
                 Tuner.Result res = Tuner.run(ride, m, s);
-                StringBuilder l = new StringBuilder(String.format(Locale.US, "Tune from rides: %d ride(s), %.1f min, filter %s, min %d, max ±%d %%, skip warm-up %s, delay %s",
-                        logs.size(), ride.duration() / 60, s.filter, s.minSamples, s.maxTrim, s.skipWarmUp,
+                StringBuilder l = new StringBuilder(String.format(Locale.US, "Tune from rides: %d ride(s), %.1f min, filter %s, min %d, max ±%d %%, skip warm-up %s, drop stuck AFR %s, delay %s",
+                        logs.size(), ride.duration() / 60, s.filter, s.minSamples, s.maxTrim, s.skipWarmUp, s.dropStuck,
                         s.autoDelay && res.delay != null ? String.format(Locale.US, "auto (%.3f + %.3f×1000/rpm, %d snaps)", res.delay.a, res.delay.b, res.delay.n)
                                 : String.format(Locale.US, "fixed %.2f s", s.fixedDelay)));
                 for (Tuner.TableResult t : res.tables) {

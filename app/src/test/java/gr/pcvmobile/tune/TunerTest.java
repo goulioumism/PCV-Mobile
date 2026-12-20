@@ -54,19 +54,29 @@ public class TunerTest {
         return m;
     }
 
-    /** 10 Hz log: 60 s at 3000 rpm / 5 %, then 60 s at 4000 rpm / 10 %, engine long warm. */
-    private static String csv(double afr1a, double afr1b, double afr2a, double afr2b, long runTimeMs) {
+    /**
+     * 10 Hz log: 60 s at 3000 rpm / 5 %, then 60 s at 4000 rpm / 10 %, engine long warm. The AFR wobbles
+     * by ±0.01 like a live sensor; from frozenFrom on (row index, -1 = never) both sensors stop updating.
+     */
+    private static String csv(double afr1a, double afr1b, double afr2a, double afr2b, long runTimeMs, int frozenFrom) {
         StringBuilder b = new StringBuilder("time_ms,EngineRPM,TPS,WB2AFR0,WB2AFR1,EngineRunTime,AutoTuneFlags\n");
         long t0 = 1_766_000_000_000L;
         for (int i = 0; i < 1200; i++) {
             boolean first = i < 600;
+            int k = frozenFrom >= 0 && i > frozenFrom ? frozenFrom : i;
+            boolean f = k < 600;
+            double w = k % 2 == 0 ? 0.01 : -0.01, a1 = f ? afr1a : afr1b, a2 = f ? afr2a : afr2b;
             b.append(t0 + i * 100L).append(',')
                     .append(first ? 3000 : 4000).append(',')
                     .append(first ? "5.0" : "10.0").append(',')
-                    .append(String.format(Locale.US, "%.2f,%.2f", first ? afr1a : afr1b, first ? afr2a : afr2b)).append(',')
+                    .append(String.format(Locale.US, "%.2f,%.2f", a1 > 0 ? a1 + w : 0, a2 > 0 ? a2 + w : 0)).append(',')
                     .append(runTimeMs + i * 100L).append(",0x00000000\n");
         }
         return b.toString();
+    }
+
+    private static String csv(double afr1a, double afr1b, double afr2a, double afr2b, long runTimeMs) {
+        return csv(afr1a, afr1b, afr2a, afr2b, runTimeMs, -1);
     }
 
     private static RideLog ride(String csv) throws Exception {
@@ -159,6 +169,30 @@ public class TunerTest {
         assertTrue(r.tables.get(0).thin >= 2);
     }
 
+    /** Sensors freeze on the first hold's lean reading for the whole second hold, as seen in real logs. */
+    @Test
+    public void stuckAfrReadingsAreLeftOut() throws Exception {
+        String frozen = csv(13.2 * 1.10, 13.2, 0, 0, 900_000, 590);
+        Tuner.Result r = Tuner.run(ride(frozen), map(false), fixed());
+        Tuner.TableResult t = r.tables.get(0);
+        assertEquals(10, t.cells[cell(1, 1)].now);
+        assertNull(t.cells[cell(2, 2)]);   // every reading there was the stale 3000 rpm value
+        assertTrue(t.leftOut.get("AFR reading stuck") > 550);
+        // turned off, the stale lean reading would wrongly add fuel at 4000 rpm / 10 %
+        Tuner.Settings s = fixed();
+        s.dropStuck = false;
+        t = Tuner.run(ride(frozen), map(false), s).tables.get(0);
+        assertTrue(t.cells[cell(2, 2)].now > 5);
+    }
+
+    @Test
+    public void stuckFlagsKeepTheFirstHalfSecond() {
+        double[] t = new double[12], a = new double[12];
+        for (int i = 0; i < 12; i++) { t[i] = i * 0.1; a[i] = i < 2 ? 13 + i * 0.1 : 14.0; }
+        boolean[] st = Tuner.stuckFlags(t, a, 0.5);
+        for (int i = 0; i < 12; i++) assertTrue("row " + i, st[i] == (i >= 8));   // run starts at row 2, 0.5 s later is row 7
+    }
+
     @Test
     public void mapWithoutTargetAfrIsReported() throws Exception {
         PcvMap m = map(false);
@@ -233,6 +267,7 @@ public class TunerTest {
         }
         Tuner.Settings s = new Tuner.Settings();
         s.skipWarmUp = !"0".equals(System.getenv("PCV_TUNE_WARM"));
+        s.dropStuck = !"0".equals(System.getenv("PCV_TUNE_STUCK"));
         Tuner.Result r = Tuner.run(RideLog.merge(logs), m, s);
         StringBuilder out = new StringBuilder();
         if (r.delay != null) out.append(String.format(Locale.US, "delay a=%.3f b=%.3f n=%d snaps=%d%n", r.delay.a, r.delay.b, r.delay.n, r.snaps));
